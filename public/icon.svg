@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1e1b4b"/>
+      <stop offset="100%" stop-color="#0f172a"/>
+    </linearGradient>
+    <linearGradient id="gradInt" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#7c3aed"/>
+      <stop offset="55%" stop-color="#4338ca"/>
+      <stop offset="100%" stop-color="#06b6d4"/>
+    </linearGradient>
+    <linearGradient id="gradD" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#4338ca"/>
+      <stop offset="55%" stop-color="#7c3aed"/>
+      <stop offset="100%" stop-color="#a855f7"/>
+    </linearGradient>
+    <linearGradient id="gradM" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#4338ca"/>
+      <stop offset="50%" stop-color="#06b6d4"/>
+      <stop offset="100%" stop-color="#22d3ee"/>
+    </linearGradient>
+  </defs>
+  <!-- Rounded App Icon Background -->
+  <rect width="512" height="512" rx="112" fill="url(#bgGrad)"/>
+  <rect x="16" y="16" width="480" height="480" rx="98" fill="none" stroke="#4338ca" stroke-opacity="0.35" stroke-width="4"/>
+
+  <!-- Integral stem + D bowl + M monogram -->
+  <g transform="translate(56, 76) scale(0.78)">
+    <!-- Integral sign (left vertical of D) -->
+    <path d="M 118 42 C 92 42, 82 68, 76 135 L 58 310 C 52 372, 42 406, 16 406 C 4 406, 0 396, 6 386 C 12 376, 24 382, 26 390 C 32 384, 38 358, 42 308 L 60 132 C 66 64, 80 22, 120 22 C 138 22, 146 34, 140 44 C 134 54, 122 50, 118 42 Z" fill="url(#gradInt)"/>
+    <!-- Top & curved bowl of D -->
+    <path d="M 108 92 L 195 92 C 268 92, 312 146, 312 224 C 312 302, 264 362, 188 362 L 82 362 L 88 312 L 182 312 C 232 312, 260 276, 260 224 C 260 172, 232 142, 184 142 L 102 142 Z" fill="url(#gradD)"/>
+    <!-- Interlocking geometric M -->
+    <path d="M 244 92 L 302 92 L 368 214 L 434 92 L 492 92 L 492 362 L 438 362 L 438 192 L 382 296 L 354 296 L 298 192 L 298 362 L 244 362 Z" fill="url(#gradM)"/>
+  </g>
+</svg>

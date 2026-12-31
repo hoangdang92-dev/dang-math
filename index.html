@@ -1,0 +1,730 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DangMath</title>
+  <meta name="theme-color" content="#4338ca" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="DangMath" />
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+  <link rel="apple-touch-icon" href="./icon.svg" />
+  <script async defer src="https://accounts.google.com/gsi/client"></script>
+</head>
+<body class="bg-slate-50 text-slate-800 min-h-screen flex flex-col">
+  <!-- Header -->
+  <header class="bg-gradient-to-r from-indigo-700 via-indigo-700 to-indigo-800 text-white shadow-md sticky top-0 z-30">
+    <div class="w-full px-3 sm:px-4 py-1.5 flex flex-wrap items-center justify-between gap-2">
+      <!-- Left: Brand + Tabs on the very top row -->
+      <div class="flex items-center gap-3 min-w-0 flex-1">
+        <div class="flex items-center gap-2 shrink-0 pr-2.5 border-r border-white/20">
+          <img src="./icon.svg" alt="DangMath Logo" class="w-8 h-8 rounded-lg shadow-sm border border-white/20 bg-slate-950" />
+          <h1 class="font-extrabold text-base tracking-tight whitespace-nowrap">Dang<span class="text-cyan-300">Math</span></h1>
+        </div>
+        <nav class="flex items-center gap-1 overflow-x-auto py-0.5">
+          <button id="tab-btn-editor" onclick="switchTab('editor')" class="tab-bar-btn active">
+            Soạn thảo LaTeX
+          </button>
+          <button id="tab-btn-bank" onclick="switchTab('bank')" class="tab-bar-btn">
+            Ngân hàng &amp; Kiểm duyệt
+            <span id="badge-bank" class="px-1.5 py-0.2 text-[10px] rounded-full bg-indigo-100 text-indigo-800 font-bold" title="Số câu trong Ngân hàng">0</span>
+            <span id="badge-staging" class="px-1.5 py-0.2 text-[10px] rounded-full bg-amber-300 text-amber-950 font-bold" title="Số câu chờ Kiểm duyệt">0</span>
+          </button>
+          <button id="tab-btn-matrix" onclick="switchTab('matrix')" class="tab-bar-btn">
+            Ma trận đề
+          </button>
+          <button id="tab-btn-templates" onclick="switchTab('templates')" class="tab-bar-btn">
+            📚 Kho mẫu soạn
+          </button>
+        </nav>
+      </div>
+
+      <!-- Right: Status + Drive Dropdown + Theme + Install + Settings (API Key) -->
+      <div class="flex items-center gap-1.5 relative shrink-0">
+        
+
+        <!-- Dedicated Google Drive Sync Dropdown -->
+        <div class="relative">
+          <button id="btn-gdrive-quick" onclick="toggleDriveMenu(event)" class="px-2.5 py-1 rounded-lg text-xs font-semibold bg-white/15 hover:bg-white/25 text-white border border-white/15 flex items-center gap-1.5" title="Đồng bộ dữ liệu lên Google Drive cá nhân">
+            <span id="gdrive-dot" class="w-2 h-2 rounded-full bg-slate-300"></span>
+            <span id="gdrive-btn-label" class="max-w-[140px] truncate">☁ Drive</span>
+          </button>
+          <div id="drive-dropdown" class="hidden absolute right-0 mt-2 w-80 bg-white text-slate-800 rounded-xl shadow-xl border border-slate-200 p-4 z-50 space-y-2.5">
+            <div class="flex items-center justify-between border-b border-slate-100 pb-2 gap-2">
+              <span class="font-bold text-xs text-slate-800">☁ Đồng bộ Google Drive</span>
+              <div class="flex items-center gap-1.5">
+                <span id="gdrive-status-badge" class="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-500 font-medium truncate max-w-[130px]">Chưa đăng nhập</span>
+                <button onclick="closeDriveMenu()" class="text-slate-400 hover:text-slate-600 text-xs">✕</button>
+              </div>
+            </div>
+            <p class="text-[11px] text-slate-500 leading-snug">Đăng nhập bằng Gmail riêng để tự động sao lưu vào file <span class="mono">dangmath_cloud_data.json</span> trên Google Drive của chính bạn.</p>
+            <div class="flex flex-wrap gap-1.5">
+              <button id="btn-gdrive-signin" onclick="signInGoogleDrive()" class="flex-1 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold px-2.5 py-1.5 rounded-lg">Đăng nhập Google</button>
+              <button id="btn-gdrive-signout" onclick="signOutGoogleDrive()" class="hidden bg-slate-200 hover:bg-slate-300 text-slate-700 text-xs font-medium px-2.5 py-1.5 rounded-lg" title="Đăng xuất tài khoản Google">Thoát</button>
+            </div>
+            <div id="gdrive-sync-actions" class="hidden flex gap-1.5">
+              <button id="btn-gdrive-push" onclick="syncPushToDrive(false)" class="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium px-2.5 py-1.5 rounded-lg" title="Lưu dữ liệu hiện tại lên Google Drive của bạn">⬆ Đẩy lên Drive</button>
+              <button id="btn-gdrive-pull" onclick="syncPullFromDrive(false)" class="flex-1 bg-sky-600 hover:bg-sky-700 text-white text-xs font-medium px-2.5 py-1.5 rounded-lg" title="Tải dữ liệu từ Google Drive của bạn về máy này">⬇ Tải từ Drive</button>
+            </div>
+            <div class="space-y-1.5 pt-0.5">
+              <label class="flex items-center gap-1.5 text-[11px] text-slate-600 cursor-pointer select-none">
+                <input type="checkbox" id="chk-gdrive-autosync" onchange="saveGDriveAutoSync()" class="rounded text-indigo-600" checked />
+                <span>Tự động đẩy lên Drive khi sửa</span>
+              </label>
+              <label class="flex items-center gap-1.5 text-[11px] text-slate-600 cursor-pointer select-none">
+                <input type="checkbox" id="chk-gdrive-livesync" onchange="saveGDriveLiveSync()" class="rounded text-indigo-600" checked />
+                <span>⚡ Đồng bộ Live giữa các máy (mỗi 8 giây)</span>
+              </label>
+              <div id="gdrive-live-info" class="text-[10px] text-slate-400">Trạng thái: Chưa bật đồng bộ Live</div>
+            </div>
+
+          </div>
+        </div>
+
+        <button id="btn-theme-toggle" onclick="toggleTheme()" class="px-2 py-1 rounded-lg text-xs font-semibold bg-white/15 hover:bg-white/25 text-white border border-white/15" title="Chuyển giao diện Sáng / Tối">
+          🌙 Tối
+        </button>
+        <button id="btn-install-pwa" onclick="triggerPwaInstall()" class="px-2.5 py-1 rounded-lg text-xs font-semibold bg-emerald-500 hover:bg-emerald-400 text-white shadow-sm flex items-center gap-1" title="Cài đặt làm ứng dụng desktop">
+          ⬇ Cài app
+        </button>
+
+        <!-- Settings Dropdown Button (Dedicated to AI & API Key) -->
+        <div class="relative">
+          <button id="btn-settings-menu" onclick="toggleSettingsMenu(event)" class="px-2.5 py-1 rounded-lg text-xs font-semibold bg-white/15 hover:bg-white/25 text-white flex items-center gap-1 border border-white/15" title="Cài đặt AI & API Key">
+            ⚙ Cài đặt
+          </button>
+          <div id="settings-dropdown" class="hidden absolute right-0 mt-2 w-80 bg-white text-slate-800 rounded-xl shadow-xl border border-slate-200 p-4 z-50 space-y-3">
+            <div class="flex items-center justify-between border-b border-slate-100 pb-2">
+              <span class="font-bold text-xs text-slate-800">⚙ Cài đặt AI (Google Gemini)</span>
+              <button onclick="closeSettingsMenu()" class="text-slate-400 hover:text-slate-600 text-xs">✕</button>
+            </div>
+            <div class="space-y-1">
+              <label class="block text-[11px] font-semibold text-slate-600">Model AI mặc định</label>
+              <select id="gemini-model" onchange="saveModel()" class="w-full text-xs border border-slate-300 rounded-lg px-2.5 py-1.5 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-400">
+                <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite (Nhanh, tiết kiệm — Khuyên dùng)</option>
+                <option value="gemini-3.6-flash">gemini-3.6-flash (Cân bằng)</option>
+                <option value="gemini-3.8-flash">gemini-3.8-flash (Mạnh nhất dòng Flash)</option>
+              </select>
+            </div>
+            <div class="space-y-1">
+              <div class="flex items-center justify-between">
+                <label class="block text-[11px] font-semibold text-slate-600">Gemini API Key</label>
+                <button type="button" onclick="toggleApiKeyVisibility()" id="btn-toggle-key-vis" class="text-[10px] text-indigo-600 hover:underline">Hiện key</button>
+              </div>
+              <div class="flex gap-1.5">
+                <input type="password" id="gemini-api-key" placeholder="Dán Gemini API Key..." class="flex-1 text-xs border border-slate-300 rounded-lg px-2.5 py-1.5 focus:outline-none focus:ring-2 focus:ring-indigo-400" />
+                <button onclick="saveApiKey(); closeSettingsMenu();" class="bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium px-3 py-1.5 rounded-lg shrink-0">Lưu</button>
+              </div>
+              <p class="text-[10px] text-slate-400">Key được lưu cục bộ trên trình duyệt của bạn, dùng cho Kiểm duyệt ID và Nhận diện ma trận PDF.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Content -->
+  <main id="app-main" class="w-full px-3 sm:px-5 py-3 flex-1 editor-wide-mode">
+    <!-- Status Banner -->
+    <div id="status-banner" class="hidden mb-4 rounded-xl border p-3 text-sm"></div>
+
+    <!-- MERGED TAB: BANK + AI AUDIT -->
+    <section id="tab-bank" class="hidden space-y-3">
+      <!-- Sub-tab Switcher -->
+      <div class="bg-white rounded-xl border border-slate-200 px-3 py-2 shadow-sm flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-1.5">
+          <button id="subtab-btn-bank" onclick="switchBankSubTab('bank')" class="subtab-btn active">
+            📚 Ngân hàng ID6 <span id="subbadge-bank" class="px-1.5 py-0.2 text-[10px] rounded-full bg-white/25 font-bold">0</span>
+          </button>
+          <button id="subtab-btn-ai" onclick="switchBankSubTab('ai')" class="subtab-btn">
+            ✨ Kiểm duyệt AI &amp; Lọc trùng <span id="subbadge-staging" class="px-1.5 py-0.2 text-[10px] rounded-full bg-amber-200 text-amber-950 font-bold">0</span>
+          </button>
+        </div>
+        <span class="text-[11px] text-slate-400">Quản lý kho câu hỏi, kiểm duyệt ID6 bằng Gemini AI và lọc câu trùng lặp</span>
+      </div>
+
+      <!-- Sub-tab 1: Question Bank -->
+      <div id="subtab-bank" class="space-y-4">
+
+      <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+        <!-- Upload & Import Box -->
+        <div class="lg:col-span-2 bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+            <h2 class="font-semibold text-slate-800">1. Nạp dữ liệu câu hỏi (.tex)</h2>
+            <div class="flex flex-wrap items-center gap-2 text-xs">
+              <label class="flex items-center gap-1.5 cursor-pointer select-none bg-amber-50 border border-amber-200 px-2.5 py-1 rounded-lg text-amber-800">
+                <input type="checkbox" id="chk-route-ai" class="rounded text-indigo-600" />
+                Gửi qua hàng chờ Kiểm duyệt AI trước
+              </label>
+              <button onclick="loadSampleData()" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium">
+                Nạp dữ liệu mẫu
+              </button>
+            </div>
+          </div>
+          <div id="drop-zone" class="border-2 border-dashed border-indigo-200 hover:border-indigo-400 bg-indigo-50/40 rounded-xl p-4 text-center transition cursor-pointer" onclick="document.getElementById('file-input').click()">
+            <input type="file" id="file-input" multiple accept=".tex,.txt,.zip" class="hidden" onchange="handleFiles(this.files)" />
+            <input type="file" id="folder-input" webkitdirectory directory multiple class="hidden" onchange="handleFiles(this.files)" />
+            <p class="text-sm font-medium text-indigo-800">Bấm chọn hoặc kéo thả file <span class="mono">.tex</span> / <span class="mono">.txt</span> / <span class="mono">.zip</span> vào đây</p>
+            <p class="text-xs text-slate-500 mt-1">Hỗ trợ đọc cả file nén <span class="mono">.zip</span> và toàn bộ thư mục chứa nhiều đề • Tự xử lý UTF-8 BOM &amp; CRLF</p>
+            <div class="mt-2.5 flex justify-center gap-2">
+              <button type="button" onclick="event.stopPropagation(); document.getElementById('file-input').click()" class="px-3 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium">📄 Chọn file / .zip</button>
+              <button type="button" onclick="event.stopPropagation(); document.getElementById('folder-input').click()" class="px-3 py-1 rounded-lg bg-white hover:bg-slate-100 text-indigo-700 border border-indigo-300 text-xs font-medium">📁 Chọn cả thư mục</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Quick Paste -->
+        <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm flex flex-col">
+          <h2 class="font-semibold text-slate-800 mb-2">Hoặc dán mã LaTeX trực tiếp</h2>
+          <textarea id="paste-input" rows="4" class="w-full flex-1 border border-slate-300 rounded-lg p-2 text-xs mono focus:outline-none focus:ring-2 focus:ring-indigo-400" placeholder="%[2D1H1-1]&#10;\begin{ex} ... \end{ex}"></textarea>
+          <div class="mt-2 flex gap-2">
+            <button onclick="importFromPaste()" class="flex-1 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium py-2 rounded-lg">Phân tích &amp; Nạp</button>
+            <button onclick="clearBank()" class="px-3 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-medium py-2 rounded-lg">Xóa hết</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Filters, List & Quick Preview -->
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+        <!-- Sidebar Tree (2 cols) -->
+        <aside class="lg:col-span-2 bg-white rounded-xl border border-slate-200 p-3 shadow-sm space-y-3">
+          <div class="flex items-center justify-between gap-1">
+            <h3 class="font-semibold text-xs text-slate-800">Phân loại</h3>
+            <select id="group-mode" onchange="renderBank()" class="text-[11px] border border-slate-300 rounded-md px-1.5 py-1">
+              <option value="id">ID đầy đủ</option>
+              <option value="chapter">Chương</option>
+              <option value="lesson">Bài</option>
+              <option value="level">Mức độ</option>
+              <option value="type">Dạng câu</option>
+            </select>
+          </div>
+          <div id="group-list" class="space-y-1 max-h-80 overflow-y-auto text-xs"></div>
+          <div class="pt-2.5 border-t border-slate-100 space-y-1.5">
+            <button onclick="exportAllGrouped()" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium py-1.5 rounded-lg">
+              Xuất tất cả (.tex)
+            </button>
+            <button onclick="exportSelectedCart()" class="w-full bg-slate-700 hover:bg-slate-800 text-white text-xs font-medium py-1.5 rounded-lg">
+              Xuất đã tích (<span id="cart-count">0</span>)
+            </button>
+            <div class="grid grid-cols-2 gap-1 pt-1.5 border-t border-slate-100">
+              <button onclick="backupBankJson()" class="bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-[11px] font-medium py-1.5 rounded-lg">
+                Sao lưu
+              </button>
+              <button onclick="document.getElementById('backup-json-input').click()" class="bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-[11px] font-medium py-1.5 rounded-lg">
+                Khôi phục
+              </button>
+              <input type="file" id="backup-json-input" accept=".json" class="hidden" onchange="restoreBankJson(this.files[0])" />
+            </div>
+            <p id="storage-status" class="text-[10px] text-slate-400 text-center">Tự động lưu trên trình duyệt</p>
+          </div>
+        </aside>
+
+        <!-- Main Question List (6 cols) -->
+        <div class="lg:col-span-6 space-y-3">
+          <div class="bg-white rounded-xl border border-slate-200 p-2.5 shadow-sm flex flex-wrap gap-2 items-center">
+            <input type="text" id="search-input" oninput="renderBank()" placeholder="Tìm nội dung hoặc mã ID..." class="flex-1 min-w-[160px] text-xs border border-slate-300 rounded-lg px-2.5 py-1.5" />
+            <select id="filter-level" onchange="renderBank()" class="text-xs border border-slate-300 rounded-lg px-2 py-1.5">
+              <option value="">Mọi mức độ</option>
+              <option value="N">Nhận biết (N)</option>
+              <option value="H">Thông hiểu (H)</option>
+              <option value="V">Vận dụng (V)</option>
+              <option value="C">Vận dụng cao (C)</option>
+            </select>
+            <select id="filter-type" onchange="renderBank()" class="text-xs border border-slate-300 rounded-lg px-2 py-1.5">
+              <option value="">Mọi dạng</option>
+              <option value="ABCD">Trắc nghiệm ABCD</option>
+              <option value="TF">Đúng/Sai</option>
+              <option value="TLN">Trả lời ngắn</option>
+              <option value="OTHER">Khác</option>
+            </select>
+          </div>
+          <div id="question-list" class="space-y-2.5 max-h-[72vh] overflow-y-auto pr-1"></div>
+        </div>
+
+        <!-- Quick Preview Panel for Selected Question (4 cols, sticky) -->
+        <aside id="bank-preview-panel" class="lg:col-span-4 bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden lg:sticky lg:top-16 flex flex-col">
+          <div class="bg-slate-100 px-3 py-2 border-b border-slate-200 flex items-center justify-between gap-2">
+            <span class="font-bold text-xs text-slate-800">👁 Xem nhanh câu đã chọn</span>
+            <div class="flex items-center gap-1 text-[11px]">
+              <button id="btn-bank-prev-render" onclick="setBankPreviewMode('render')" class="px-2 py-0.5 rounded font-semibold bg-indigo-600 text-white">Xem đẹp</button>
+              <button id="btn-bank-prev-raw" onclick="setBankPreviewMode('raw')" class="px-2 py-0.5 rounded font-semibold bg-slate-200 text-slate-700 hover:bg-slate-300">Mã LaTeX</button>
+            </div>
+          </div>
+          <div id="bank-preview-meta" class="hidden px-3 py-1.5 bg-slate-50 border-b border-slate-100 flex flex-wrap items-center justify-between gap-1.5 text-[11px]"></div>
+          <div id="bank-preview-body" class="p-3.5 max-h-[60vh] overflow-y-auto text-sm">
+            <div class="py-12 text-center text-slate-400 text-xs space-y-1.5">
+              <div class="text-2xl">📝</div>
+              <p class="font-medium text-slate-500">Bấm vào một câu hỏi bên trái để xem nhanh</p>
+              <p>Hỗ trợ hiển thị công thức toán KaTeX, đáp án và lời giải.</p>
+            </div>
+          </div>
+          <div id="bank-preview-actions" class="hidden px-3 py-2 bg-slate-50 border-t border-slate-200 space-y-1.5 text-xs">
+            <div class="flex flex-wrap gap-1.5">
+              <button onclick="copyPreviewedQuestion()" class="flex-1 bg-slate-200 hover:bg-slate-300 text-slate-800 font-medium py-1.5 px-2 rounded-lg">📋 Copy mã</button>
+              <button onclick="sendPreviewedToEditor()" class="flex-1 bg-indigo-600 hover:bg-indigo-700 text-white font-medium py-1.5 px-2 rounded-lg">✏ Sang Soạn thảo</button>
+              <button onclick="sendPreviewedToStaging()" class="bg-amber-500 hover:bg-amber-600 text-white font-medium py-1.5 px-2.5 rounded-lg" title="Chuyển câu này sang Kiểm duyệt AI">🔍 Duyệt</button>
+            </div>
+            <div class="grid grid-cols-2 gap-1.5">
+              <button onclick="openSimilarModal('generate')" class="bg-violet-600 hover:bg-violet-700 text-white font-semibold py-1.5 px-2 rounded-lg shadow-sm" title="Dùng Gemini AI sinh câu hỏi tương tự mới">✨ Tạo câu tương tự</button>
+              <button onclick="openSimilarModal('search')" class="bg-sky-600 hover:bg-sky-700 text-white font-semibold py-1.5 px-2 rounded-lg shadow-sm" title="Tìm các câu tương tự đang có sẵn trong Ngân hàng">🔎 Tìm câu tương tự</button>
+            </div>
+          </div>
+        </aside>
+      </div>
+    
+      </div>
+
+      <!-- Sub-tab 2: AI Audit & Duplicate Filter -->
+      <div id="subtab-ai" class="hidden space-y-4">
+
+      <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+        <!-- Direct Upload into Audit Queue -->
+        <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm space-y-2.5">
+          <div class="flex items-center justify-between">
+            <h2 class="font-semibold text-sm text-slate-800">1. Tải file / .zip / thư mục</h2>
+            <span class="text-[11px] text-slate-400">.tex / .zip / Folder</span>
+          </div>
+          <div id="ai-drop-zone" class="border-2 border-dashed border-amber-300 hover:border-amber-500 bg-amber-50/40 rounded-xl p-3.5 text-center transition cursor-pointer" onclick="document.getElementById('ai-file-input').click()">
+            <input type="file" id="ai-file-input" multiple accept=".tex,.txt,.zip" class="hidden" onchange="handleStagingFiles(this.files)" />
+            <input type="file" id="ai-folder-input" webkitdirectory directory multiple class="hidden" onchange="handleStagingFiles(this.files)" />
+            <p class="text-xs font-semibold text-amber-800">📂 Kéo thả file <span class="mono">.tex</span>, <span class="mono">.zip</span> để kiểm duyệt</p>
+            <div class="mt-2 flex justify-center gap-1.5">
+              <button type="button" onclick="event.stopPropagation(); document.getElementById('ai-file-input').click()" class="px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-[11px] font-medium">📄 Chọn file/.zip</button>
+              <button type="button" onclick="event.stopPropagation(); document.getElementById('ai-folder-input').click()" class="px-2.5 py-1 rounded-lg bg-white hover:bg-slate-100 text-amber-800 border border-amber-300 text-[11px] font-medium">📁 Chọn thư mục</button>
+            </div>
+          </div>
+          <div class="flex gap-1.5">
+            <button onclick="moveBankToStaging()" class="flex-1 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-medium px-2.5 py-1.5 rounded-lg">
+              Đưa Ngân hàng sang duyệt lại
+            </button>
+            <button onclick="clearStagingQueue()" class="bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-medium px-2.5 py-1.5 rounded-lg">
+              Xóa hàng chờ
+            </button>
+          </div>
+        </div>
+
+        <!-- AI Audit & Duplicate Scanner Controls -->
+        <div class="lg:col-span-2 bg-white rounded-xl border border-slate-200 p-4 shadow-sm space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 class="font-semibold text-slate-800">2. Kiểm duyệt ID6 bằng AI &amp; Lọc câu trùng lặp</h2>
+              <p class="text-xs text-slate-500">So khớp nội dung với mã ID6 bằng Gemini AI và phát hiện câu hỏi giống hoặc gần giống.</p>
+            </div>
+            <button onclick="toggleSettingsMenu(event)" class="bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-medium px-3 py-1.5 rounded-lg border border-slate-200">
+              ⚙ Cấu hình API Key
+            </button>
+          </div>
+
+          <!-- AI Actions Row -->
+          <div class="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100">
+            <select id="ai-grade-hint" class="text-xs border border-slate-300 rounded-lg px-2.5 py-2 bg-white font-medium" title="Chọn khối lớp của bộ đề để AI tra đúng 100% danh mục ID6 của khối đó">
+              <option value="auto">Khối lớp: Tự động</option>
+              <option value="6">Toán 6 (6C...)</option>
+              <option value="7">Toán 7 (7C...)</option>
+              <option value="8">Toán 8 (8C...)</option>
+              <option value="9">Toán 9 (9C...)</option>
+              <option value="0">Toán 10 (0D/0H/0C)</option>
+              <option value="1">Toán 11 (1D/1H/1C)</option>
+              <option value="2">Toán 12 (2D/2H/2C)</option>
+            </select>
+            <button onclick="runAiAudit()" id="btn-run-ai" class="bg-amber-500 hover:bg-amber-600 text-white text-xs font-semibold px-3.5 py-2 rounded-lg shadow-sm">
+              ✨ Bắt đầu kiểm duyệt AI
+            </button>
+            <button onclick="applyAllStagingToBank()" class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium px-3.5 py-2 rounded-lg shadow-sm">
+              ✓ Áp dụng ID &amp; Nhập vào Ngân hàng
+            </button>
+            <span id="ai-progress" class="text-xs text-slate-600 ml-auto"></span>
+          </div>
+
+          <!-- Duplicate / Near-duplicate Filter Row -->
+          <div class="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100 text-xs">
+            <span class="font-semibold text-slate-700">🔎 Lọc trùng:</span>
+            <select id="dup-threshold" class="text-xs border border-slate-300 rounded-lg px-2 py-1.5 bg-white">
+              <option value="0.98">100% (Giống hệt)</option>
+              <option value="0.85">≥ 85% (Rất giống)</option>
+              <option value="0.72" selected>≥ 72% (Gần giống)</option>
+              <option value="0.60">≥ 60% (Tương tự)</option>
+            </select>
+            <select id="dup-scope" class="text-xs border border-slate-300 rounded-lg px-2 py-1.5 bg-white">
+              <option value="both" selected>So với Hàng chờ &amp; Ngân hàng</option>
+              <option value="staging">Chỉ trong Hàng chờ</option>
+              <option value="bank">Chỉ so với Ngân hàng</option>
+            </select>
+            <button onclick="scanStagingDuplicates()" class="bg-indigo-600 hover:bg-indigo-700 text-white font-medium px-3 py-1.5 rounded-lg">
+              Quét câu trùng
+            </button>
+            <label class="flex items-center gap-1 cursor-pointer select-none px-2 py-1 rounded-lg bg-slate-100 text-slate-700">
+              <input type="checkbox" id="chk-only-dups" onchange="renderStaging()" class="rounded text-indigo-600" />
+              <span>Chỉ hiện câu trùng</span>
+            </label>
+            <label class="flex items-center gap-1 cursor-pointer select-none px-2 py-1 rounded-lg bg-slate-100 text-slate-700" title="Hiển thị công thức toán KaTeX khi đối chiếu song song">
+              <input type="checkbox" id="chk-dup-pretty" onchange="renderStaging()" class="rounded text-indigo-600" />
+              <span>👁 Xem đẹp</span>
+            </label>
+            <button id="btn-remove-dups" onclick="removeStagingDuplicates()" class="hidden bg-rose-600 hover:bg-rose-700 text-white font-medium px-3 py-1.5 rounded-lg">
+              🗑 Xóa câu trùng (<span id="dup-count-badge">0</span>)
+            </button>
+            <span id="dup-scan-summary" class="text-[11px] text-slate-500"></span>
+          </div>
+        </div>
+      </div>
+
+      <div id="staging-list" class="space-y-3"></div>
+    
+      </div>
+    </section>
+
+    <!-- TAB 3: MATRIX -->
+    <section id="tab-matrix" class="hidden space-y-4">
+      <!-- AI Matrix Extractor Box -->
+      <div class="bg-gradient-to-r from-indigo-50 to-amber-50 rounded-xl border border-indigo-200 p-4 shadow-sm space-y-2.5">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 class="font-semibold text-indigo-900 text-sm">✨ Tự động nhận diện Ma trận chi tiết đến TỪNG BÀI (PDF / Ảnh)</h2>
+            <p class="text-xs text-slate-600">Tải file <b>PDF đề thi</b>, <b>PDF ma trận</b> hoặc <b>ảnh chụp ma trận</b> — AI sẽ bóc tách đến từng <b>Bài</b> (kèm Dạng nếu rõ), dạng câu (<span class="mono">ABCD/TF/TLN</span>), mức độ (<span class="mono">N/H/V/C</span>) và số lượng câu.</p>
+          </div>
+          <label class="flex items-center gap-1.5 text-xs text-slate-700 cursor-pointer bg-white/80 px-2.5 py-1 rounded-lg border border-indigo-100">
+            <input type="checkbox" id="chk-replace-matrix" checked class="rounded text-indigo-600" />
+            Thay thế ma trận hiện tại
+          </label>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <input type="file" id="matrix-pdf-input" accept="application/pdf,image/*" class="hidden" onchange="extractMatrixFromFile(this.files[0])" />
+          <button id="btn-extract-matrix" onclick="document.getElementById('matrix-pdf-input').click()" class="bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold px-4 py-2 rounded-lg shadow-sm">
+            📄 Chọn file PDF đề thi / Ảnh ma trận
+          </button>
+          <span id="matrix-ai-status" class="text-xs text-slate-600"></span>
+        </div>
+      </div>
+
+      <!-- Matrix Table Box -->
+      <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 class="font-semibold text-slate-800">Trình tạo đề từ Ma trận (chi tiết đến từng Bài)</h2>
+            <p class="text-xs text-slate-500">Hỗ trợ ký tự đại diện <span class="mono font-semibold text-indigo-700">?</span> cho mức độ. Ví dụ: <span class="mono">2D1?1</span> khớp toàn bộ <b>Bài 1</b> Chương 1 Toán 12; <span class="mono">2D1?1-2</span> khớp <b>Dạng 2 của Bài 1</b>.</p>
+          </div>
+          <div class="flex flex-wrap gap-2 text-xs">
+            <button onclick="addMatrixRow()" class="bg-indigo-600 hover:bg-indigo-700 text-white px-3 py-1.5 rounded-lg font-medium">+ Thêm dòng</button>
+            <button onclick="saveMatrixJson()" class="bg-slate-100 hover:bg-slate-200 text-slate-700 px-3 py-1.5 rounded-lg">Lưu ma trận (.json)</button>
+            <button onclick="document.getElementById('matrix-json-input').click()" class="bg-slate-100 hover:bg-slate-200 text-slate-700 px-3 py-1.5 rounded-lg">Tải ma trận (.json)</button>
+            <input type="file" id="matrix-json-input" accept=".json" class="hidden" onchange="loadMatrixJson(this.files[0])" />
+          </div>
+        </div>
+
+        <div class="overflow-x-auto">
+          <table class="w-full text-xs border-collapse">
+            <thead>
+              <tr class="bg-slate-100 text-slate-700">
+                <th class="border p-2 text-left">Tên Bài / Nội dung (tùy chọn)</th>
+                <th class="border p-2 text-left w-40">Mẫu ID6 (VD: 2D1?1)</th>
+                <th class="border p-2 w-28">Dạng câu</th>
+                <th class="border p-2 w-24">Mức độ</th>
+                <th class="border p-2 w-20">Số câu</th>
+                <th class="border p-2 w-20">Khả dụng</th>
+                <th class="border p-2 w-14">Xóa</th>
+              </tr>
+            </thead>
+            <tbody id="matrix-tbody"></tbody>
+          </table>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2.5 pt-2 border-t border-slate-100 text-xs">
+          <label class="flex items-center gap-1.5">
+            Số mã đề:
+            <input type="number" id="num-exams" value="2" min="1" max="24" class="w-16 border rounded px-2 py-1" />
+          </label>
+          <label class="flex items-center gap-1.5 cursor-pointer select-none" title="Xáo trộn ngẫu nhiên thứ tự câu hỏi trong từng mã đề (Fisher-Yates)">
+            <input type="checkbox" id="chk-shuffle-questions" checked class="rounded text-indigo-600" />
+            <span>Đảo câu</span>
+          </label>
+          <label class="flex items-center gap-1.5 cursor-pointer select-none" title="Đảo ngẫu nhiên vị trí 4 phương án A/B/C/D trong \\choice">
+            <input type="checkbox" id="chk-shuffle-choices" checked class="rounded text-indigo-600" />
+            <span>Đảo A/B/C/D</span>
+          </label>
+          <label class="flex items-center gap-1.5 cursor-pointer select-none" title="Đảo ngẫu nhiên vị trí 4 mệnh đề a/b/c/d trong \\choiceTF">
+            <input type="checkbox" id="chk-shuffle-tf" class="rounded text-indigo-600" />
+            <span>Đảo Đúng/Sai</span>
+          </label>
+          <label class="flex items-center gap-1.5 cursor-pointer select-none" title="Giữ nguyên thứ tự các câu có cụm như 'Cả A và B', 'Tất cả đều đúng'">
+            <input type="checkbox" id="chk-smart-lock-choices" checked class="rounded text-indigo-600" />
+            <span>Khóa câu "Tất cả..."</span>
+          </label>
+          <label class="flex items-center gap-1.5 cursor-pointer select-none" title="Giữ các câu cùng loại ABCD → Đúng/Sai → TLN khi đảo">
+            <input type="checkbox" id="chk-group-by-type" checked class="rounded text-indigo-600" />
+            <span>Nhóm theo phần</span>
+          </label>
+          <label class="flex items-center gap-1.5 cursor-pointer select-none">
+            <input type="checkbox" id="wrap-latex" checked class="rounded text-indigo-600" />
+            <span>Bọc <span class="mono">ex_test</span></span>
+          </label>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100 text-xs">
+          <button onclick="generateExams()" class="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold px-4 py-2 rounded-lg shadow-sm">
+            🔀 Trộn &amp; Bốc đề ngay
+          </button>
+          <button onclick="exportGeneratedExams()" class="bg-slate-800 hover:bg-slate-900 text-white font-medium px-3.5 py-2 rounded-lg">
+            ⬇ Tải đề (.tex)
+          </button>
+          <button onclick="exportAnswerKeyCsv()" class="bg-teal-600 hover:bg-teal-700 text-white font-medium px-3.5 py-2 rounded-lg" title="Xuất bảng đáp án mở bằng Excel (UTF-8 BOM)">
+            📊 Bảng đáp án (.csv)
+          </button>
+          <button onclick="exportAnswerKeyLatex()" class="bg-indigo-600 hover:bg-indigo-700 text-white font-medium px-3.5 py-2 rounded-lg" title="Xuất bảng đáp án định dạng LaTeX đẹp">
+            📋 Bảng đáp án (.tex)
+          </button>
+          <label class="flex items-center gap-1.5 cursor-pointer select-none px-2 py-1.5 rounded-lg bg-slate-100 text-slate-700 ml-auto">
+            <input type="checkbox" id="chk-exam-pretty" onchange="renderGeneratedExams()" class="rounded text-indigo-600" />
+            <span>👁 Xem đẹp KaTeX</span>
+          </label>
+          <select id="pdf-mode" class="border border-slate-300 rounded-lg px-2 py-1.5 bg-white text-xs">
+            <option value="dethi">Đề thi (ẩn lời giải)</option>
+            <option value="solcolor">Đáp án màu + Lời giải</option>
+            <option value="loigiai">Hiện lời giải</option>
+          </select>
+          <button id="btn-compile-all-pdf" onclick="compilePdfOnline(-1)" class="bg-rose-600 hover:bg-rose-700 text-white font-semibold px-3.5 py-2 rounded-lg shadow-sm">
+            📄 PDF online
+          </button>
+        </div>
+        <div id="pdf-status" class="hidden text-xs rounded-lg p-2.5 border"></div>
+      </div>
+
+      <!-- Answer Key Matrix Summary -->
+      <div id="answer-key-box" class="hidden bg-white rounded-xl border border-emerald-200 p-4 shadow-sm space-y-2"></div>
+
+      <!-- PDF Preview Modal / Box -->
+      <div id="pdf-preview-box" class="hidden bg-white rounded-xl border border-rose-200 p-4 shadow-sm space-y-2">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h3 class="font-bold text-rose-700 text-sm">Xem trước PDF đã biên dịch (<span id="pdf-filename">de_thi.pdf</span>)</h3>
+          <div class="flex items-center gap-2 text-xs">
+            <a id="pdf-download-link" href="#" download="de_thi.pdf" class="bg-emerald-600 hover:bg-emerald-700 text-white font-medium px-3 py-1.5 rounded-lg">⬇ Tải file PDF</a>
+            <button onclick="document.getElementById('pdf-preview-box').classList.add('hidden')" class="bg-slate-100 hover:bg-slate-200 text-slate-700 px-3 py-1.5 rounded-lg">Đóng</button>
+          </div>
+        </div>
+        <iframe id="pdf-iframe" class="w-full h-[650px] border rounded-lg bg-slate-100"></iframe>
+      </div>
+
+      <div id="generated-exams" class="space-y-4"></div>
+    </section>
+
+    <!-- TAB 4: TEXSTUDIO-STYLE LATEX EDITOR -->
+    <section id="tab-editor" class="space-y-1.5">
+      <!-- Compact Toolbar -->
+      <div class="bg-white rounded-lg border border-slate-200 px-2 py-1.5 shadow-sm flex flex-wrap items-center justify-between gap-1.5">
+        <div class="flex flex-wrap items-center gap-1 text-xs">
+          <button id="btn-toggle-files" onclick="toggleEditorPane('files')" class="bg-slate-100 hover:bg-slate-200 text-slate-700 px-2 py-1 rounded font-medium" title="Ẩn/Hiện cột File dự án để mở rộng khung soạn thảo">📁 File</button>
+          <button id="btn-editor-compile" onclick="compileEditorLatex(false)" class="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold px-3 py-1 rounded shadow-sm flex items-center gap-1" title="Biên dịch toàn bộ dự án từ file Main (F5)">
+            ▶ Biên dịch (F5)
+          </button>
+          <button id="btn-editor-compile-active" onclick="compileEditorLatex(true)" class="bg-teal-600 hover:bg-teal-700 text-white font-medium px-2.5 py-1 rounded shadow-sm" title="Biên dịch nhanh riêng file .tex đang mở (dùng khi dự án quá lớn)">
+            ⚡ Dịch file này
+          </button>
+          <span class="h-4 w-px bg-slate-200 mx-0.5"></span>
+          <button onclick="insertEditorSnippet('\\begin{ex}\n\t\n\t\\choice\n\t{\\True }\n\t{}\n\t{}\n\t{}\n\t\\loigiai{\n\t\t\n\t}\n\\end{ex}\n')" class="bg-slate-100 hover:bg-slate-200 text-slate-700 px-2 py-1 rounded font-mono" title="Chèn câu trắc nghiệm ABCD">+ex</button>
+          <button onclick="insertEditorSnippet('\\begin{ex}\n\t\n\t\\choiceTF\n\t{\\True }\n\t{}\n\t{}\n\t{}\n\t\\loigiai{\n\t\t\n\t}\n\\end{ex}\n')" class="bg-slate-100 hover:bg-slate-200 text-slate-700 px-2 py-1 rounded font-mono" title="Chèn câu Đúng/Sai">+TF</button>
+          <button onclick="insertEditorSnippet('\\begin{ex}\n\t\n\t\\shortans{}\n\t\\loigiai{\n\t\t\n\t}\n\\end{ex}\n')" class="bg-slate-100 hover:bg-slate-200 text-slate-700 px-2 py-1 rounded font-mono" title="Chèn câu trả lời ngắn">+SA</button>
+          <button onclick="insertEditorSnippet('\\frac{a}{b}')" class="bg-slate-100 hover:bg-slate-200 text-slate-700 px-2 py-1 rounded font-mono">\frac</button>
+          <button onclick="insertEditorSnippet('\\heva{\n\t& \\\\\n\t& \n}')" class="bg-slate-100 hover:bg-slate-200 text-slate-700 px-2 py-1 rounded font-mono">\heva</button>
+          <button onclick="insertEditorSnippet('$  $')" class="bg-sky-50 hover:bg-sky-100 text-sky-700 border border-sky-200 px-2 py-1 rounded font-mono font-semibold">$...$</button>
+          <button onclick="toggleEditorComment()" class="bg-slate-100 hover:bg-slate-200 text-slate-700 px-2 py-1 rounded font-mono" title="Bật/tắt comment % cho các dòng đang chọn (Ctrl+T hoặc Ctrl+/)">% Comment</button>
+        </div>
+        <div class="flex flex-wrap items-center gap-1 text-xs">
+          <button onclick="openEditorSearch()" class="bg-slate-100 hover:bg-slate-200 text-slate-700 px-2 py-1 rounded font-medium" title="Tìm &amp; Thay thế (Ctrl+F / Ctrl+H)">🔍 Tìm</button>
+          <button onclick="loadSampleIntoEditor()" class="bg-indigo-50 hover:bg-indigo-100 text-indigo-700 px-2 py-1 rounded font-medium">Mẫu đề</button>
+          <button onclick="document.getElementById('editor-file-input').click()" class="bg-slate-100 hover:bg-slate-200 text-slate-700 px-2 py-1 rounded font-medium">Mở .tex</button>
+          <input type="file" id="editor-file-input" class="hidden" onchange="openFileInEditor(this.files[0])" />
+          <button onclick="downloadActiveFile()" class="bg-slate-100 hover:bg-slate-200 text-slate-700 px-2 py-1 rounded font-medium">Lưu .tex</button>
+          <button onclick="downloadProjectZip()" class="bg-indigo-600 hover:bg-indigo-700 text-white px-2.5 py-1 rounded font-medium shadow-sm" title="Tải toàn bộ dự án thành file .zip (tự kèm ex_test.sty để mở trên Overleaf/TeXstudio)">📦 Tải ZIP</button>
+          <a id="editor-pdf-download" href="#" download="soan_thao.pdf" class="hidden bg-rose-600 hover:bg-rose-700 text-white px-2 py-1 rounded font-medium">⬇ PDF</a>
+          <button id="btn-toggle-pdf" onclick="toggleEditorPane('pdf')" class="bg-slate-100 hover:bg-slate-200 text-slate-700 px-2 py-1 rounded font-medium" title="Ẩn/Hiện khung Xem trước để soạn thảo toàn màn hình">📄 Xem trước</button>
+        </div>
+      </div>
+
+      <!-- Status bar -->
+      <div id="editor-status" class="hidden text-xs rounded-lg px-2.5 py-1.5 border"></div>
+
+      <!-- Full-width resizable 3-pane layout: Compact Files | Wide Code Editor | Preview -->
+      <div id="editor-split-root" class="editor-split-container">
+        <!-- Left Sidebar: Project Files Manager (compact 150px, collapsible & resizable) -->
+        <aside id="pane-files" style="width: 195px; min-width: 130px;" class="bg-white rounded-lg border border-slate-200 shadow-sm flex flex-col overflow-hidden shrink-0">
+          <div class="bg-slate-100 px-2 py-1.5 border-b border-slate-200 space-y-1">
+            <div class="flex items-center justify-between gap-1">
+              <span class="text-[11px] font-bold text-slate-700 truncate">📁 File dự án</span>
+              <button onclick="document.getElementById('project-files-input').click()" class="text-[10px] bg-indigo-600 hover:bg-indigo-700 text-white px-1.5 py-0.5 rounded font-medium shrink-0" title="Tải lên file .tex, .sty, hình ảnh hoặc file .zip">
+                + File
+              </button>
+            </div>
+            <button onclick="document.getElementById('project-folder-input').click()" class="w-full text-[10px] bg-white hover:bg-slate-200 text-indigo-700 border border-indigo-200 px-1.5 py-0.5 rounded font-semibold" title="Tải lên toàn bộ thư mục dự án LaTeX (giữ nguyên cấu trúc thư mục con)">
+              📂 Tải thư mục Project
+            </button>
+            <div class="flex items-center justify-between gap-1 pt-0.5">
+              <label class="flex items-center gap-1 text-[10px] text-slate-600 cursor-pointer select-none font-medium" title="Chỉ hiển thị các file .tex (các file .sty/ảnh vẫn được giữ ngầm để biên dịch PDF)">
+                <input type="checkbox" id="chk-project-tex-only" onchange="renderProjectFileList()" class="rounded text-indigo-600 w-3 h-3" />
+                <span>Chỉ hiện .tex</span>
+              </label>
+              <span id="project-file-count" class="text-[9.5px] text-slate-400 mono"></span>
+            </div>
+            <input type="file" id="project-files-input" multiple class="hidden" onchange="uploadProjectFiles(this.files, false)" />
+            <input type="file" id="project-folder-input" webkitdirectory directory multiple class="hidden" onchange="uploadProjectFiles(this.files, true)" />
+          </div>
+          <div id="project-file-list" class="flex-1 overflow-y-auto p-1 space-y-0.5 text-xs"></div>
+          <div class="p-1.5 border-t border-slate-100 bg-slate-50 flex gap-1">
+            <button onclick="createNewProjectFile()" class="flex-1 bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 text-[11px] py-1 rounded font-medium">+ File mới</button>
+            <button onclick="downloadProjectZip()" class="bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-700 text-[11px] px-2 py-1 rounded font-medium" title="Tải cả dự án (.zip)">📦 ZIP</button>
+          </div>
+        </aside>
+
+        <div id="resizer-1" class="resizer-v mx-1" title="Kéo để chỉnh độ rộng"></div>
+        <!-- Middle: Wide CodeMirror 6 Editor -->
+        <div id="pane-editor" style="flex: 1 1 56%; min-width: 280px;" class="bg-slate-900 rounded-lg border border-slate-700 shadow-sm overflow-hidden flex flex-col relative">
+          <!-- Open File Tabs + Inline Cursor Info (1 compact row) -->
+          <div class="flex items-center justify-between bg-[#0b1220] border-b border-slate-800 pr-2">
+            <div id="editor-file-tabs" class="editor-tab-bar flex-1 min-w-0" onwheel="if(Math.abs(event.deltaY)>0){event.preventDefault();this.scrollLeft+=event.deltaY;}"></div>
+            <span id="editor-active-filename" class="hidden"></span>
+            <div class="flex items-center gap-1.5 pl-2 shrink-0 border-l border-slate-800 ml-1">
+              <button id="btn-close-all-tabs" onclick="closeAllEditorTabs()" class="hidden text-[10px] text-slate-400 hover:text-rose-300 px-1.5 py-0.5 rounded hover:bg-slate-800" title="Đóng tất cả các tab đang mở">✕ Đóng hết</button>
+              <span id="editor-cursor-info" class="text-[10px] text-slate-400 whitespace-nowrap" title="Giữ Ctrl + Click vào tên file trong \input{...} để mở nhanh • Ctrl+F để tìm kiếm">Dòng 1</span>
+            </div>
+          </div>
+          <div id="cm-editor-host" class="flex-1 min-h-0 overflow-hidden bg-[#0f172a]"></div>
+        </div>
+
+        <div id="resizer-2" class="resizer-v mx-1" title="Kéo để chỉnh độ rộng"></div>
+        <!-- Right: Live Preview & PDF Preview (compact default 36%, collapsible & resizable) -->
+        <div id="pane-pdf" style="width: 36%; min-width: 220px;" class="bg-white rounded-lg border border-slate-200 shadow-sm overflow-hidden flex flex-col shrink-0">
+          <div class="bg-slate-100 px-2 py-1 text-[11px] text-slate-600 flex flex-wrap items-center justify-between gap-1 border-b border-slate-200">
+            <div class="flex items-center gap-1">
+              <button id="btn-mode-live" onclick="setPreviewMode('live')" class="px-2 py-0.5 rounded font-semibold bg-indigo-600 text-white">⚡ Live</button>
+              <button id="btn-mode-pdf" onclick="setPreviewMode('pdf')" class="px-2 py-0.5 rounded font-semibold bg-slate-200 text-slate-700 hover:bg-slate-300">📄 PDF</button>
+              <span class="h-3.5 w-px bg-slate-300 mx-0.5"></span>
+              <button onclick="adjustLiveZoom(-1)" class="px-1.5 py-0.5 rounded bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold" title="Thu nhỏ chữ">A-</button>
+              <button onclick="adjustLiveZoom(1)" class="px-1.5 py-0.5 rounded bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold" title="Phóng to chữ">A+</button>
+              <label class="flex items-center gap-1 cursor-pointer select-none ml-1" title="Hiện hoặc ẩn lời giải khi xem Live">
+                <input type="checkbox" id="chk-live-sol" onchange="toggleLiveSolutions()" class="rounded text-indigo-600" checked />
+                <span>Lời giải</span>
+              </label>
+              <span class="hidden sm:inline text-[10px] text-indigo-500 font-medium ml-1" title="Bấm vào nội dung bên xem trước để nhảy đúng dòng code và ngược lại">🎯 Đồng bộ 2 chiều</span>
+            </div>
+            <div class="flex items-center gap-2">
+              <label class="flex items-center gap-1 cursor-pointer select-none" title="Tự động biên dịch PDF thật sau 3 giây ngừng gõ">
+                <input type="checkbox" id="chk-auto-pdf" class="rounded text-indigo-600" />
+                <span>Tự dịch</span>
+              </label>
+              <span id="editor-pdf-meta" class="text-slate-400">Live</span>
+            </div>
+          </div>
+          <!-- Instant Live Preview (KaTeX) -->
+          <div id="editor-live-view" class="flex-1 overflow-y-auto bg-slate-200 p-2.5">
+            <div id="editor-live-paper" class="live-paper rounded shadow-sm mx-auto max-w-[800px]"></div>
+          </div>
+          <!-- Real PDF Preview -->
+          <div id="editor-pdf-placeholder" class="hidden flex-1 flex flex-col items-center justify-center p-6 text-center text-slate-400 text-sm">
+            <div class="text-3xl mb-2">📄</div>
+            <p class="font-medium text-slate-600">Chưa có bản PDF thật</p>
+            <p class="text-xs mt-1">Bấm <b>▶ Biên dịch (F5)</b> hoặc bật <b>Tự dịch</b> để biên dịch chuẩn <span class="mono">ex_test</span>.</p>
+          </div>
+          <iframe id="editor-pdf-iframe" class="hidden flex-1 w-full border-0 bg-slate-100"></iframe>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB: KHO MẪU SOẠN (TEMPLATES LIBRARY) -->
+    <section id="tab-templates" class="hidden space-y-4">
+      <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 class="font-bold text-slate-800 text-base">📚 Kho mẫu soạn LaTeX chuẩn (ex_test)</h2>
+          <p class="text-xs text-slate-500 mt-0.5">Chọn nhanh mẫu Đề thi, Tài liệu học tập, Phiếu bài tập hoặc Dự án sách Modular để mở ngay trong trình Soạn thảo LaTeX.</p>
+        </div>
+        <div class="flex flex-wrap items-center gap-1.5 text-xs">
+          <button onclick="filterTemplates('all')" id="tpl-cat-all" class="tpl-cat-btn px-3 py-1.5 rounded-lg font-semibold bg-indigo-600 text-white">Tất cả</button>
+          <button onclick="filterTemplates('exam')" id="tpl-cat-exam" class="tpl-cat-btn px-3 py-1.5 rounded-lg font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200">Đề thi</button>
+          <button onclick="filterTemplates('book')" id="tpl-cat-book" class="tpl-cat-btn px-3 py-1.5 rounded-lg font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200">Tài liệu / Sách</button>
+          <button onclick="filterTemplates('worksheet')" id="tpl-cat-worksheet" class="tpl-cat-btn px-3 py-1.5 rounded-lg font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200">Phiếu bài tập</button>
+        </div>
+      </div>
+
+      <div id="template-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"></div>
+
+      <!-- Template Code Preview Box -->
+      <div id="template-preview-box" class="hidden bg-white rounded-xl border border-indigo-200 p-4 shadow-sm space-y-2.5">
+        <div class="flex items-center justify-between border-b border-slate-100 pb-2">
+          <h3 id="tpl-preview-title" class="font-bold text-sm text-indigo-800">Xem trước mã mẫu</h3>
+          <div class="flex items-center gap-2 text-xs">
+            <button onclick="copyActiveTemplate()" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium">📋 Copy mã</button>
+            <button onclick="useActiveTemplate()" class="px-3 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-semibold">🚀 Mở trong Soạn thảo</button>
+            <button onclick="document.getElementById('template-preview-box').classList.add('hidden')" class="text-slate-400 hover:text-slate-600 px-1.5">✕</button>
+          </div>
+        </div>
+        <pre id="tpl-preview-code" class="text-xs mono bg-slate-50 border border-slate-200 rounded-lg p-3 max-h-96 overflow-auto whitespace-pre-wrap"></pre>
+      </div>
+    </section>
+
+    <!-- MODAL: TẠO CÂU TƯƠNG TỰ (AI) & TÌM CÂU TƯƠNG TỰ TRONG NGÂN HÀNG -->
+    <div id="similar-modal" class="hidden fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5" onclick="if(event.target===this) closeSimilarModal()">
+      <div class="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-5xl max-h-[90vh] flex flex-col overflow-hidden">
+        <!-- Modal Header -->
+        <div class="bg-slate-100 px-4 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-2">
+            <button id="sim-tab-gen" onclick="switchSimilarModalTab('generate')" class="px-3 py-1.5 rounded-lg text-xs font-bold bg-violet-600 text-white">✨ Tạo câu tương tự (AI)</button>
+            <button id="sim-tab-search" onclick="switchSimilarModalTab('search')" class="px-3 py-1.5 rounded-lg text-xs font-bold bg-slate-200 text-slate-700 hover:bg-slate-300">🔎 Tìm tương tự trong Ngân hàng</button>
+          </div>
+          <button onclick="closeSimilarModal()" class="text-slate-500 hover:text-slate-800 text-sm font-bold px-2 py-1 rounded-lg hover:bg-slate-200">✕ Đóng</button>
+        </div>
+
+        <!-- Original Question Strip -->
+        <div id="sim-source-box" class="px-4 py-2.5 bg-indigo-50/50 border-b border-indigo-100 text-xs flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-2 flex-wrap">
+            <span class="font-bold text-indigo-800">Câu gốc:</span>
+            <span id="sim-source-id" class="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 mono font-bold"></span>
+            <span id="sim-source-snippet" class="text-slate-600 truncate max-w-xl"></span>
+          </div>
+        </div>
+
+        <!-- Modal Body -->
+        <div class="flex-1 overflow-y-auto p-4 space-y-4">
+          <!-- Panel 1: Generate Similar via AI -->
+          <div id="sim-panel-generate" class="space-y-3">
+            <div class="flex flex-wrap items-center gap-2 bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs">
+              <span class="font-semibold text-slate-700">Số lượng câu:</span>
+              <select id="sim-gen-count" class="border border-slate-300 rounded-lg px-2 py-1.5 bg-white">
+                <option value="1">1 câu tương tự</option>
+                <option value="2" selected>2 câu tương tự</option>
+                <option value="3">3 câu tương tự</option>
+              </select>
+              <span class="font-semibold text-slate-700 ml-1">Mức độ:</span>
+              <select id="sim-gen-diff" class="border border-slate-300 rounded-lg px-2 py-1.5 bg-white">
+                <option value="same" selected>Giữ nguyên mức độ</option>
+                <option value="easier">Dễ hơn một chút</option>
+                <option value="harder">Khó hơn / Nâng cao hơn</option>
+              </select>
+              <button id="btn-run-sim-gen" onclick="runGenerateSimilarAi()" class="bg-violet-600 hover:bg-violet-700 text-white font-semibold px-4 py-1.5 rounded-lg shadow-sm ml-auto">
+                ✨ Bắt đầu tạo bằng Gemini AI
+              </button>
+            </div>
+            <div id="sim-gen-results" class="space-y-3">
+              <div class="text-center py-8 text-xs text-slate-400 border border-dashed rounded-xl">Bấm <b>✨ Bắt đầu tạo bằng Gemini AI</b> để sinh các câu hỏi tương tự có đầy đủ đáp án và lời giải chi tiết.</div>
+            </div>
+          </div>
+
+          <!-- Panel 2: Search Similar in Bank -->
+          <div id="sim-panel-search" class="hidden space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span id="sim-search-summary" class="text-slate-600 font-medium"></span>
+              <label class="flex items-center gap-1.5 cursor-pointer select-none">
+                <input type="checkbox" id="chk-sim-search-sameid" onchange="renderSimilarBankSearch()" class="rounded text-indigo-600" />
+                <span>Chỉ lọc cùng Bài / ID6</span>
+              </label>
+            </div>
+            <div id="sim-search-results" class="space-y-3"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <div id="compact-status" role="status" aria-live="polite" class="hidden fixed bottom-4 right-4 z-50 text-xs px-3.5 py-2 rounded-xl font-semibold shadow-lg transition-all duration-200 pointer-events-none"></div>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>
