@@ -320,9 +320,19 @@ body { font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Ro
       background-color: rgba(6, 95, 70, 0.28) !important;
       color: #6ee7b7 !important;
     }
+    body.dark-theme .text-emerald-900,
     body.dark-theme .text-emerald-800,
     body.dark-theme .text-emerald-700 {
-      color: #34d399 !important;
+      color: #6ee7b7 !important;
+    }
+    body.dark-theme .border-emerald-200,
+    body.dark-theme .border-emerald-200\/70,
+    body.dark-theme .border-emerald-300 {
+      border-color: rgba(16, 185, 129, 0.35) !important;
+    }
+    body.dark-theme .from-emerald-50.to-sky-50 {
+      background: linear-gradient(135deg, rgba(6, 78, 59, 0.34) 0%, rgba(17, 24, 39, 0.96) 58%, rgba(7, 89, 133, 0.28) 100%) !important;
+      border-color: rgba(16, 185, 129, 0.38) !important;
     }
     body.dark-theme .bg-rose-50,
     body.dark-theme .bg-rose-50\/30,
@@ -344,12 +354,138 @@ body { font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Ro
     body.dark-theme .text-sky-700 {
       color: #38bdf8 !important;
     }
+    body.dark-theme .hover\:bg-slate-50:hover,
     body.dark-theme .hover\:bg-slate-100:hover,
     body.dark-theme .hover\:bg-slate-200:hover {
-      background-color: #293548 !important;
+      background-color: #1e293b !important;
     }
     body.dark-theme .hover\:bg-indigo-100:hover {
       background-color: rgba(79, 70, 229, 0.4) !important;
+    }
+
+    /* ===== AUTO-TOANMATH SYNC & TRENDS POLISH ===== */
+    .atm-sync-card {
+      background: linear-gradient(135deg, #ecfdf5 0%, #f8fafc 55%, #f0f9ff 100%);
+      border: 1px solid #a7f3d0;
+    }
+    body.dark-theme .atm-sync-card {
+      background: linear-gradient(135deg, rgba(6, 78, 59, 0.28) 0%, #111827 55%, rgba(12, 74, 110, 0.26) 100%) !important;
+      border-color: rgba(16, 185, 129, 0.34) !important;
+    }
+    .atm-table-wrap {
+      overflow-x: auto;
+      border-radius: 10px;
+      border: 1px solid #e2e8f0;
+      background: #ffffff;
+    }
+    body.dark-theme .atm-table-wrap {
+      border-color: #263248 !important;
+      background: #0f172a !important;
+    }
+    .atm-table thead {
+      background: #f1f5f9;
+      color: #475569;
+    }
+    body.dark-theme .atm-table thead {
+      background: #172033 !important;
+      color: #94a3b8 !important;
+    }
+    .atm-table tbody tr {
+      border-top: 1px solid #e2e8f0;
+      transition: background-color 0.12s ease;
+    }
+    .atm-table tbody tr:hover {
+      background: #f8fafc;
+    }
+    body.dark-theme .atm-table tbody tr {
+      border-top-color: #1e293b !important;
+    }
+    body.dark-theme .atm-table tbody tr:hover {
+      background: rgba(30, 41, 59, 0.7) !important;
+    }
+    .atm-tag {
+      display: inline-flex;
+      align-items: center;
+      padding: 1px 7px;
+      border-radius: 9999px;
+      font-size: 10.5px;
+      font-weight: 500;
+      background: #f1f5f9;
+      color: #475569;
+      border: 1px solid #e2e8f0;
+    }
+    body.dark-theme .atm-tag {
+      background: #1e293b !important;
+      color: #cbd5e1 !important;
+      border-color: #334155 !important;
+    }
+    .atm-tag-meta {
+      background: #eef2ff;
+      color: #4338ca;
+      border-color: #c7d2fe;
+    }
+    body.dark-theme .atm-tag-meta {
+      background: rgba(79, 70, 229, 0.24) !important;
+      color: #c7d2fe !important;
+      border-color: rgba(129, 140, 248, 0.4) !important;
+    }
+    .atm-badge-ok {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 8px;
+      border-radius: 9999px;
+      font-size: 11px;
+      font-weight: 600;
+      background: #d1fae5;
+      color: #065f46;
+      border: 1px solid #a7f3d0;
+    }
+    body.dark-theme .atm-badge-ok {
+      background: rgba(16, 185, 129, 0.18) !important;
+      color: #6ee7b7 !important;
+      border-color: rgba(52, 211, 153, 0.35) !important;
+    }
+    .atm-badge-warn {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 8px;
+      border-radius: 9999px;
+      font-size: 11px;
+      font-weight: 600;
+      background: #fef3c7;
+      color: #92400e;
+      border: 1px solid #fcd34d;
+    }
+    body.dark-theme .atm-badge-warn {
+      background: rgba(245, 158, 11, 0.18) !important;
+      color: #fcd34d !important;
+      border-color: rgba(251, 191, 36, 0.38) !important;
+    }
+    .atm-btn-ghost {
+      display: inline-flex;
+      align-items: center;
+      padding: 4px 10px;
+      border-radius: 7px;
+      font-size: 11px;
+      font-weight: 500;
+      background: #f1f5f9;
+      color: #334155;
+      border: 1px solid #cbd5e1;
+      transition: all 0.12s ease;
+    }
+    .atm-btn-ghost:hover {
+      background: #e2e8f0;
+    }
+    body.dark-theme .atm-btn-ghost {
+      background: #1e293b !important;
+      color: #e2e8f0 !important;
+      border-color: #334155 !important;
+    }
+    body.dark-theme .atm-btn-ghost:hover {
+      background: #293548 !important;
+      border-color: #475569 !important;
     }
     body.dark-theme input:not([type="checkbox"]):not([type="range"]),
     body.dark-theme select,

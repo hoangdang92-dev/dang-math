@@ -234,44 +234,46 @@ export function renderAutoToanMathExamsList(): void {
       const lvStr = `${lv.N ?? 0}/${lv.H ?? 0}/${lv.V ?? 0}/${lv.C ?? 0}`;
       const warnBadge =
         ex.warningsCount === 0
-          ? '<span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700 font-semibold">OK</span>'
-          : `<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-semibold">${ex.warningsCount} cảnh báo</span>`;
+          ? '<span class="atm-badge-ok">✓ OK</span>'
+          : `<span class="atm-badge-warn">⚠ ${ex.warningsCount} cảnh báo</span>`;
       const tagsHtml = (ex.tags || [])
-        .map((t) => `<span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">${escapeHtml(t)}</span>`)
-        .join(' ');
+        .map((t) => `<span class="atm-tag">${escapeHtml(t)}</span>`)
+        .join('');
       const meta = [ex.grade, ex.examType].filter(Boolean).join(' • ');
       const safeLink = safeHttpsUrl(ex.link);
 
       return `
-        <tr class="hover:bg-slate-50">
-          <td class="border-t p-2 whitespace-nowrap text-slate-500">${escapeHtml(ex.date)}</td>
-          <td class="border-t p-2">
-            <div class="font-medium text-slate-800">${escapeHtml(ex.title)}</div>
-            <div class="flex flex-wrap items-center gap-1 mt-1 text-[10px]">
-              ${meta ? `<span class="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700">${escapeHtml(meta)}</span>` : ''}
+        <tr>
+          <td class="px-3 py-2.5 whitespace-nowrap text-slate-500 mono text-[11px]">${escapeHtml(ex.date)}</td>
+          <td class="px-3 py-2.5">
+            <div class="font-medium text-slate-800 leading-snug">${escapeHtml(ex.title)}</div>
+            <div class="flex flex-wrap items-center gap-1.5 mt-1.5">
+              ${meta ? `<span class="atm-tag atm-tag-meta">${escapeHtml(meta)}</span>` : ''}
               ${tagsHtml}
             </div>
           </td>
-          <td class="border-t p-2 text-center mono whitespace-nowrap">${escapeHtml(lvStr)}</td>
-          <td class="border-t p-2 text-center whitespace-nowrap">${warnBadge}</td>
-          <td class="border-t p-2 text-right whitespace-nowrap space-x-1">
-            <a href="${escapeAttr(safeLink)}" target="_blank" rel="noopener noreferrer" class="px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px]">Bài gốc</a>
-            <button onclick="openAutoToanMathExamInEditor('${escapeJsAttr(ex.texPath)}')" class="px-2 py-1 rounded bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-medium">Mở Editor</button>
+          <td class="px-3 py-2.5 text-center mono text-[11px] text-slate-600 whitespace-nowrap">${escapeHtml(lvStr)}</td>
+          <td class="px-3 py-2.5 text-center whitespace-nowrap">${warnBadge}</td>
+          <td class="px-3 py-2.5 text-right whitespace-nowrap">
+            <div class="inline-flex items-center gap-1.5">
+              <a href="${escapeAttr(safeLink)}" target="_blank" rel="noopener noreferrer" class="atm-btn-ghost">Bài gốc</a>
+              <button onclick="openAutoToanMathExamInEditor('${escapeJsAttr(ex.texPath)}')" class="px-2.5 py-1 rounded-md bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold transition">Mở Editor</button>
+            </div>
           </td>
         </tr>`;
     })
     .join('');
 
   box.innerHTML = `
-    <div class="overflow-x-auto border border-slate-200 rounded-lg">
-      <table class="w-full text-xs">
-        <thead class="bg-slate-100 text-slate-600">
+    <div class="atm-table-wrap">
+      <table class="atm-table w-full text-xs border-collapse">
+        <thead>
           <tr>
-            <th class="p-2 text-left">Ngày</th>
-            <th class="p-2 text-left">Tên đề &amp; Thẻ</th>
-            <th class="p-2 text-center">N/H/V/C</th>
-            <th class="p-2 text-center">Kiểm tra</th>
-            <th class="p-2 text-right">Thao tác</th>
+            <th class="px-3 py-2 text-left font-semibold">Ngày</th>
+            <th class="px-3 py-2 text-left font-semibold">Tên đề &amp; Thẻ</th>
+            <th class="px-3 py-2 text-center font-semibold">N/H/V/C</th>
+            <th class="px-3 py-2 text-center font-semibold">Kiểm tra</th>
+            <th class="px-3 py-2 text-right font-semibold">Thao tác</th>
           </tr>
         </thead>
         <tbody>${rows}</tbody>
@@ -358,8 +360,8 @@ function renderAutoToanMathStatsPanel(): void {
     .join('');
 
   const tagsHtml = Object.entries(s.tags || {})
-    .map(([t, cnt]) => `<span class="px-2 py-0.5 rounded bg-slate-100 text-slate-700 text-[11px]">${escapeHtml(t)} (${cnt})</span>`)
-    .join(' ');
+    .map(([t, cnt]) => `<span class="atm-tag">${escapeHtml(t)} <b class="ml-1">${cnt}</b></span>`)
+    .join('');
 
   const gradesStr = Object.entries(s.grades || {})
     .map(([k, v]) => `${escapeHtml(k)}: <b>${v}</b>`)
