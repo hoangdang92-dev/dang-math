@@ -223,13 +223,97 @@ export function removeStagingDuplicates(): void {
   showCompactStatus(`✓ Đã lọc bỏ ${dupCount} câu trùng`);
 }
 
-export async function extractTexEntriesFromFiles(
+export interface ExtractedTexResult {
+  entries: Array<{ name: string; text: string }>;
+  scannedCount: number;
+  skippedCount: number;
+  failedFiles: string[];
+}
+
+type FileWithRelPath = File & { _relPath?: string };
+
+interface FsEntryLike {
+  isFile: boolean;
+  isDirectory: boolean;
+  name: string;
+  fullPath: string;
+  file?: (cb: (f: File) => void, err?: (e: unknown) => void) => void;
+  createReader?: () => { readEntries: (cb: (entries: FsEntryLike[]) => void, err?: (e: unknown) => void) => void };
+}
+
+async function readEntryRecursive(entry: FsEntryLike, out: FileWithRelPath[]): Promise<void> {
+  if (entry.isFile && entry.file) {
+    await new Promise<void>((resolve) => {
+      entry.file!(
+        (f) => {
+          const tagged = f as FileWithRelPath;
+          tagged._relPath = entry.fullPath.replace(/^\/+/, '') || f.name;
+          out.push(tagged);
+          resolve();
+        },
+        () => resolve()
+      );
+    });
+    return;
+  }
+  if (entry.isDirectory && entry.createReader) {
+    const reader = entry.createReader();
+    const readBatch = (): Promise<FsEntryLike[]> =>
+      new Promise((resolve) => {
+        reader.readEntries(
+          (list) => resolve(list || []),
+          () => resolve([])
+        );
+      });
+    let batch = await readBatch();
+    while (batch.length > 0) {
+      for (const child of batch) {
+        await readEntryRecursive(child, out);
+      }
+      batch = await readBatch();
+    }
+  }
+}
+
+/**
+ * Recursively collect files when the user drags and drops either files or entire folders.
+ */
+export async function readDroppedFilesRecursive(dt: DataTransfer | null): Promise<FileWithRelPath[]> {
+  if (!dt) return [];
+  const items = dt.items ? Array.from(dt.items) : [];
+  const hasEntryApi = items.some((it) => typeof (it as DataTransferItem & { webkitGetAsEntry?: () => unknown }).webkitGetAsEntry === 'function');
+  if (hasEntryApi && items.length > 0) {
+    const collected: FileWithRelPath[] = [];
+    for (const item of items) {
+      if (item.kind !== 'file') continue;
+      const entry = (item as DataTransferItem & { webkitGetAsEntry?: () => FsEntryLike | null }).webkitGetAsEntry?.();
+      if (entry) {
+        await readEntryRecursive(entry, collected);
+      } else {
+        const f = item.getAsFile();
+        if (f) collected.push(f);
+      }
+    }
+    if (collected.length > 0) return collected;
+  }
+  return dt.files ? Array.from(dt.files) : [];
+}
+
+export async function extractTexEntriesDetailed(
   fileList: FileList | File[]
-): Promise<Array<{ name: string; text: string }>> {
+): Promise<ExtractedTexResult> {
+  const files = Array.from(fileList) as FileWithRelPath[];
   const entries: Array<{ name: string; text: string }> = [];
-  for (const file of Array.from(fileList)) {
-    const relPath = file.webkitRelativePath || file.name;
-    if (/^__MACOSX\/|\/\.DS_Store$|^\.DS_Store$/i.test(relPath)) continue;
+  const failedFiles: string[] = [];
+  let scannedCount = 0;
+  let skippedCount = 0;
+
+  for (const file of files) {
+    const relPath = file._relPath || file.webkitRelativePath || file.name;
+    if (/^__MACOSX\/|\/__MACOSX\/|\/\.DS_Store$|^\.DS_Store$|\/Thumbs\.db$|^Thumbs\.db$|\/\.git\//i.test(relPath)) {
+      continue;
+    }
+    scannedCount++;
 
     if (/\.zip$/i.test(file.name)) {
       try {
@@ -240,44 +324,76 @@ export async function extractTexEntriesFromFiles(
           if (zObj.dir) continue;
           if (/^__MACOSX\/|\/\.|^\./i.test(zName)) continue;
           if (!/\.(tex|txt)$/i.test(zName)) continue;
-          const text = await zObj.async('string');
-          entries.push({ name: `${file.name}/${zName}`, text });
+          try {
+            const text = await zObj.async('string');
+            entries.push({ name: `${relPath}/${zName}`, text });
+          } catch {
+            failedFiles.push(`${relPath}/${zName}`);
+          }
         }
       } catch (err) {
-        console.warn('Lỗi đọc file ZIP:', file.name, err);
+        console.warn('Lỗi đọc file ZIP:', relPath, err);
+        failedFiles.push(relPath);
       }
     } else if (
       /\.(tex|txt)$/i.test(file.name) ||
-      (!file.name.includes('.') && file.type.startsWith('text/'))
+      (!file.name.includes('.') && file.type && file.type.startsWith('text/'))
     ) {
-      const text = await file.text();
-      entries.push({ name: relPath, text });
+      try {
+        const text = await file.text();
+        entries.push({ name: relPath, text });
+      } catch (err) {
+        console.warn('Lỗi đọc file text:', relPath, err);
+        failedFiles.push(relPath);
+      }
+    } else {
+      skippedCount++;
     }
   }
-  return entries;
+  return { entries, scannedCount, skippedCount, failedFiles };
 }
 
-export async function handleStagingFiles(fileList: FileList | null): Promise<void> {
+export async function extractTexEntriesFromFiles(
+  fileList: FileList | File[]
+): Promise<Array<{ name: string; text: string }>> {
+  return (await extractTexEntriesDetailed(fileList)).entries;
+}
+
+export async function handleStagingFiles(fileList: FileList | File[] | null): Promise<void> {
   if (!fileList || !fileList.length) return;
-  showCompactStatus('📂 Đang đọc file...');
-  const entries = await extractTexEntriesFromFiles(fileList);
-  let totalFound = 0;
-  for (const ent of entries) {
-    const parsed = parseTexQuestions(ent.text, ent.name);
-    totalFound += parsed.length;
-    state.staging.push(...parsed);
-  }
   const f1 = document.getElementById('ai-file-input') as HTMLInputElement | null;
   const f2 = document.getElementById('ai-folder-input') as HTMLInputElement | null;
-  if (f1) f1.value = '';
-  if (f2) f2.value = '';
-  saveState();
-  updateBadges();
-  renderStaging();
-  showCompactStatus(
-    totalFound > 0 ? `✓ Đã nạp ${totalFound} câu vào Hàng chờ` : 'Không tìm thấy câu hỏi nào',
-    totalFound === 0
-  );
+  showCompactStatus('📂 Đang đọc file / thư mục...');
+  try {
+    const { entries, scannedCount, skippedCount, failedFiles } = await extractTexEntriesDetailed(fileList);
+    let totalFound = 0;
+    for (const ent of entries) {
+      const parsed = parseTexQuestions(ent.text, ent.name);
+      totalFound += parsed.length;
+      for (const q of parsed) state.staging.push(q);
+    }
+    saveState();
+    updateBadges();
+    renderStaging();
+    if (totalFound > 0) {
+      const extra = skippedCount > 0 ? `, bỏ qua ${skippedCount} file khác` : '';
+      const errNote = failedFiles.length > 0 ? `, ${failedFiles.length} lỗi đọc` : '';
+      showCompactStatus(`✓ +${totalFound} câu vào Hàng chờ (${entries.length} file${extra}${errNote})`);
+    } else {
+      showCompactStatus(
+        entries.length === 0
+          ? `Không thấy file .tex/.txt/.zip (đã quét ${scannedCount} file)`
+          : `Không thấy \\begin{ex|bt|vd|cau} trong ${entries.length} file`,
+        true
+      );
+    }
+  } catch (err) {
+    console.error('[aiAudit] handleStagingFiles error:', err);
+    showCompactStatus('Lỗi nạp thư mục: ' + (err instanceof Error ? err.message : String(err)), true);
+  } finally {
+    if (f1) f1.value = '';
+    if (f2) f2.value = '';
+  }
 }
 
 export function clearStagingQueue(): void {

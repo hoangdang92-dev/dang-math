@@ -3,50 +3,96 @@ import { saveState, state } from '../state';
 import { downloadTex, escapeAttr, escapeHtml, escapeJsAttr } from '../utils';
 import { ensureId6CatalogLoaded, lookupId6Desc, parseTexQuestions } from './id6';
 import { latexToLiveHtml, renderMath } from './latexPreview';
-import { extractTexEntriesFromFiles, renderStaging } from './aiAudit';
+import { extractTexEntriesDetailed, renderStaging } from './aiAudit';
 import { showBanner, showCompactStatus, switchTab, updateBadges } from './ui';
+
+const BANK_PAGE_SIZE = 100;
+let bankRenderLimit = BANK_PAGE_SIZE;
 
 let onInsertIntoEditor: ((tex: string) => void) | null = null;
 export function setBankEditorBridge(fn: (tex: string) => void): void {
   onInsertIntoEditor = fn;
 }
 
-export async function handleFiles(fileList: FileList | null): Promise<void> {
+export function showMoreBankItems(): void {
+  bankRenderLimit += BANK_PAGE_SIZE;
+  renderBank(false);
+}
+
+export function showAllBankItems(): void {
+  bankRenderLimit = Number.MAX_SAFE_INTEGER;
+  renderBank(false);
+}
+
+export async function handleFiles(fileList: FileList | File[] | null): Promise<void> {
   if (!fileList || !fileList.length) return;
   const routeAi = !!(document.getElementById('chk-route-ai') as HTMLInputElement | null)?.checked;
-  showCompactStatus('📂 Đang đọc file...');
-  const entries = await extractTexEntriesFromFiles(fileList);
-
-  let totalFound = 0;
-  const fileNames: string[] = [];
-  let firstPreview = '';
-
-  for (const ent of entries) {
-    fileNames.push(ent.name);
-    if (!firstPreview) firstPreview = ent.text.slice(0, 400);
-    const parsed = parseTexQuestions(ent.text, ent.name);
-    totalFound += parsed.length;
-    if (routeAi) state.staging.push(...parsed);
-    else state.bank.push(...parsed);
-  }
-
   const fInp = document.getElementById('file-input') as HTMLInputElement | null;
   const dInp = document.getElementById('folder-input') as HTMLInputElement | null;
-  if (fInp) fInp.value = '';
-  if (dInp) dInp.value = '';
+  showCompactStatus(`📂 Đang quét ${fileList.length} file...`);
 
-  saveState();
-  updateBadges();
-  renderBank();
-  renderStaging();
+  try {
+    const { entries, scannedCount, skippedCount, failedFiles } = await extractTexEntriesDetailed(fileList);
 
-  if (totalFound > 0) {
-    showCompactStatus(`✓ +${totalFound} câu (${entries.length} file)`);
-  } else {
+    let totalFound = 0;
+    const fileNames: string[] = [];
+    let firstPreview = '';
+
+    for (const ent of entries) {
+      fileNames.push(ent.name);
+      if (!firstPreview && ent.text.trim()) firstPreview = ent.text.slice(0, 400);
+      const parsed = parseTexQuestions(ent.text, ent.name);
+      totalFound += parsed.length;
+      if (routeAi) {
+        for (const q of parsed) state.staging.push(q);
+      } else {
+        for (const q of parsed) state.bank.push(q);
+      }
+    }
+
+    if (totalFound > 0 && !routeAi) {
+      state.activeGroup = '__ALL__';
+      bankRenderLimit = BANK_PAGE_SIZE;
+    }
+
+    saveState();
+    updateBadges();
+    renderBank();
+    renderStaging();
+
+    if (totalFound > 0) {
+      const targetLabel = routeAi ? 'Hàng chờ AI' : 'Ngân hàng';
+      const skipNote = skippedCount > 0 ? ` • bỏ qua ${skippedCount} file khác` : '';
+      const errNote = failedFiles.length > 0 ? ` • lỗi đọc ${failedFiles.length} file` : '';
+      showCompactStatus(`✓ +${totalFound} câu vào ${targetLabel} (${entries.length} file .tex${skipNote}${errNote})`);
+      if (failedFiles.length > 0) {
+        showBanner(
+          'error',
+          `Đã nạp <b>${totalFound} câu</b> nhưng có <b>${failedFiles.length} file</b> không đọc được: <span class="mono">${escapeHtml(failedFiles.slice(0, 8).join(', '))}</span>.`
+        );
+      } else {
+        showBanner('success', `Đã nạp <b>${totalFound} câu hỏi</b> từ <b>${entries.length} file</b>.`);
+      }
+    } else if (entries.length === 0) {
+      showBanner(
+        'error',
+        `Đã quét <b>${scannedCount} file</b> nhưng không tìm thấy file <span class="mono">.tex</span>, <span class="mono">.txt</span> hoặc <span class="mono">.zip</span> nào.${skippedCount > 0 ? ` (Đã bỏ qua ${skippedCount} file định dạng khác.)` : ''}${failedFiles.length > 0 ? ` Lỗi đọc: <span class="mono">${escapeHtml(failedFiles.slice(0, 5).join(', '))}</span>.` : ''}`
+      );
+    } else {
+      showBanner(
+        'error',
+        `Không tìm thấy khối <span class="mono">\\begin{ex|bt|vd|cau}</span> trong <b>${entries.length} file</b> đã đọc (<span class="mono">${escapeHtml(fileNames.slice(0, 5).join(', '))}${fileNames.length > 5 ? '…' : ''}</span>).${firstPreview ? `<pre class="mt-2 bg-white p-2 rounded border text-xs mono">${escapeHtml(firstPreview)}</pre>` : ''}`
+      );
+    }
+  } catch (err) {
+    console.error('[bank] handleFiles error:', err);
     showBanner(
       'error',
-      `Không tìm thấy khối <span class="mono">\\begin{ex|bt|vd|cau}</span> trong ${entries.length} file đã đọc (${escapeHtml(fileNames.slice(0, 5).join(', '))}). Trích đoạn 400 ký tự đầu:<pre class="mt-2 bg-white p-2 rounded border text-xs mono">${escapeHtml(firstPreview)}</pre>`
+      `Lỗi khi nạp thư mục / file: <b>${escapeHtml(err instanceof Error ? err.message : String(err))}</b>`
     );
+  } finally {
+    if (fInp) fInp.value = '';
+    if (dInp) dInp.value = '';
   }
 }
 
@@ -205,10 +251,12 @@ export function getFilteredBank(): QuestionItem[] {
 
 export function setActiveGroup(group: string): void {
   state.activeGroup = group;
-  renderBank();
+  bankRenderLimit = BANK_PAGE_SIZE;
+  renderBank(false);
 }
 
-export function renderBank(): void {
+export function renderBank(resetLimit = true): void {
+  if (resetLimit) bankRenderLimit = BANK_PAGE_SIZE;
   // Warm up ID6 catalog lazily in background so tooltips appear smoothly
   void ensureId6CatalogLoaded();
 
@@ -251,11 +299,15 @@ export function renderBank(): void {
     state.previewedBankUid = list[0].uid;
   }
 
-  listEl.innerHTML = list
-    .map((item, idx) => {
-      const isPreview = item.uid === state.previewedBankUid;
-      const shortSnippet = (item.tex || '').replace(/\s+/g, ' ').slice(0, 155);
-      return `
+  const visibleList = list.slice(0, bankRenderLimit);
+  const remaining = list.length - visibleList.length;
+
+  listEl.innerHTML =
+    visibleList
+      .map((item, idx) => {
+        const isPreview = item.uid === state.previewedBankUid;
+        const shortSnippet = (item.tex || '').replace(/\s+/g, ' ').slice(0, 155);
+        return `
       <div data-uid="${escapeAttr(item.uid)}" onclick="selectBankPreview('${escapeJsAttr(item.uid)}')" class="bank-q-card bg-white rounded-xl border border-slate-200 p-3 shadow-sm cursor-pointer transition hover:border-indigo-300 ${isPreview ? 'bank-card-active' : ''}">
         <div class="flex flex-wrap items-center justify-between gap-2 mb-1.5">
           <div class="flex items-center gap-1.5 text-xs">
@@ -272,8 +324,14 @@ export function renderBank(): void {
         </div>
         <div class="text-[11.5px] mono text-slate-600 bg-slate-50 border border-slate-100 rounded-lg px-2.5 py-1.5 truncate">${escapeHtml(shortSnippet)}${item.tex.length > 155 ? '…' : ''}</div>
       </div>`;
-    })
-    .join('');
+      })
+      .join('') +
+    (remaining > 0
+      ? `<div class="flex items-center justify-center gap-2 py-3">
+          <button type="button" onclick="showMoreBankItems()" class="px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold">Xem thêm (+${Math.min(BANK_PAGE_SIZE, remaining)} / còn ${remaining} câu)</button>
+          <button type="button" onclick="showAllBankItems()" class="px-3 py-1.5 rounded-lg bg-slate-200 hover:bg-slate-300 text-slate-700 text-xs font-medium">Hiện tất cả (${list.length})</button>
+        </div>`
+      : '');
 
   renderBankPreview();
 }

@@ -118,7 +118,7 @@ export function parseId6(block: string): Id6Info {
 
 export function parseTexQuestions(rawText: string, sourceName: string): QuestionItem[] {
   const clean = rawText.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
-  const regex = /((?:%[^\n]*\n\s*)*\\begin\{(ex|bt|vd|cau)\}[\s\S]*?\\end\{\2\})/gi;
+  const regex = /((?:^[ \t]*%[^\n]*\n)*^[ \t]*\\begin\{(ex|bt|vd|cau)\}[\s\S]*?\\end\{\2\})/gim;
   const items: QuestionItem[] = [];
   let match: RegExpExecArray | null;
   while ((match = regex.exec(clean)) !== null) {
