@@ -48,6 +48,20 @@ import {
 import type { LatexCommand, PreviewMode, ProjectFile } from '../types';
 import { DEFAULT_EDITOR_TEMPLATE, getActiveFile, saveProjectState, state } from '../state';
 import { downloadTex, escapeAttr, escapeHtml, escapeJsAttr, fileToBase64, getExTestSty } from '../utils';
+import {
+  LatexCompileError,
+  buildFullMathPreamble,
+  checkLocalBridge,
+  collectReferencedProjectFiles,
+  getSavedCompileBackend,
+  getSavedTexCompiler,
+  normalizeRelPath,
+  runLatexCompile,
+  saveCompileBackend,
+  saveTexCompiler,
+  type CompileBackend,
+  type TexCompiler,
+} from './latexCompiler';
 import { renderLivePreviewNow, syncPreviewToLine } from './latexPreview';
 import { showCompactStatus, switchTab } from './ui';
 
@@ -415,7 +429,9 @@ function scheduleAutoPdf(): void {
   const chk = document.getElementById('chk-auto-pdf') as HTMLInputElement | null;
   if (!chk?.checked) return;
   if (autoPdfTimer) window.clearTimeout(autoPdfTimer);
-  autoPdfTimer = window.setTimeout(() => void compileEditorLatex(false), 3000);
+  const backend = getSavedCompileBackend();
+  const delayMs = backend === 'local' ? 2500 : 12000;
+  autoPdfTimer = window.setTimeout(() => void compileEditorLatex(false), delayMs);
 }
 
 export function renderEditorTabs(): void {
@@ -1058,95 +1074,64 @@ export function jumpEditorToLine(startLine: number): void {
 // Keep unused imports clean (indentMore reserved for future toolbar button)
 void indentMore;
 
-function collectReferencedProjectFiles(entryFile: ProjectFile, allFiles: ProjectFile[]): ProjectFile[] {
-  const byPath = new Map<string, ProjectFile>();
-  const byLower = new Map<string, ProjectFile>();
-  for (const f of allFiles) {
-    byPath.set(f.path, f);
-    byLower.set(f.path.toLowerCase(), f);
-  }
-
-  const included = new Set<string>();
-  const queue: ProjectFile[] = [];
-
-  const addFile = (f: ProjectFile | undefined | null) => {
-    if (!f || included.has(f.path)) return;
-    included.add(f.path);
-    if (!f.isBinary) queue.push(f);
-  };
-
-  const resolveRef = (refRaw: string, baseDir: string): ProjectFile | null => {
-    const ref = String(refRaw || '').trim().replace(/^\.\//, '');
-    if (!ref) return null;
-    const candidates: string[] = [];
-    if (baseDir) candidates.push(`${baseDir}/${ref}`, `${baseDir}/${ref}.tex`);
-    candidates.push(ref, `${ref}.tex`, `${ref}.sty`, `${ref}.cls`);
-    for (const ext of ['.png', '.jpg', '.jpeg', '.pdf', '.eps']) {
-      if (baseDir) candidates.push(`${baseDir}/${ref}${ext}`);
-      candidates.push(`${ref}${ext}`);
-    }
-    for (const c of candidates) {
-      const hit = byPath.get(c) || byLower.get(c.toLowerCase());
-      if (hit) return hit;
-    }
-    return null;
-  };
-
-  addFile(entryFile);
-  for (const f of allFiles) {
-    if (!f.isBinary && /\.(sty|cls|cfg|def|clo)$/i.test(f.path)) addFile(f);
-  }
-
-  while (queue.length) {
-    const cur = queue.shift()!;
-    const dir = cur.path.includes('/') ? cur.path.slice(0, cur.path.lastIndexOf('/')) : '';
-    const text = (cur.content || '').replace(/(^|[^\\])%[^\n]*/g, '$1');
-    const refRe =
-      /\\(?:input|include|subfile|includegraphics|includepdf|bibliography|usepackage)(?:\[[^\]]*\])?\{([^}]+)\}/g;
-    let m: RegExpExecArray | null;
-    while ((m = refRe.exec(text)) !== null) {
-      for (const raw of m[1].split(',')) {
-        const found = resolveRef(raw, dir);
-        if (found) addFile(found);
-      }
-    }
-  }
-
-  return allFiles.filter((f) => included.has(f.path));
+export function onTexCompilerChange(): void {
+  const sel = document.getElementById('tex-compiler-select') as HTMLSelectElement | null;
+  if (!sel) return;
+  saveTexCompiler(sel.value as TexCompiler);
+  showCompactStatus(`Trình biên dịch: ${sel.value}`);
 }
 
-function extractLatexErrorSummary(rawErrText: string, httpStatus: number): string {
-  let text = String(rawErrText || '');
-  try {
-    const j = JSON.parse(text) as { logs?: string; error?: string; message?: string };
-    if (j.logs) text = j.logs;
-    else if (j.error) text = j.error;
-    else if (j.message) text = j.message;
-  } catch {
-    // raw text
+export function onTexBackendChange(): void {
+  const sel = document.getElementById('tex-backend-select') as HTMLSelectElement | null;
+  if (!sel) return;
+  saveCompileBackend(sel.value as CompileBackend);
+  void refreshLocalBridgeIndicator();
+}
+
+export async function refreshLocalBridgeIndicator(forceProbe = false): Promise<void> {
+  const cSel = document.getElementById('tex-compiler-select') as HTMLSelectElement | null;
+  const bSel = document.getElementById('tex-backend-select') as HTMLSelectElement | null;
+  if (cSel) cSel.value = getSavedTexCompiler();
+  const backend = getSavedCompileBackend();
+  if (bSel) bSel.value = backend;
+
+  const dot = document.getElementById('local-bridge-dot');
+  const badge = document.getElementById('local-bridge-badge');
+  if (!dot || !badge) return;
+
+  if (!forceProbe && backend === 'online') {
+    dot.className = 'w-1.5 h-1.5 rounded-full bg-slate-400';
+    return;
+  }
+  if (!forceProbe && backend === 'auto') {
+    dot.className = 'w-1.5 h-1.5 rounded-full bg-sky-400';
+    badge.title =
+      'Chế độ Tự động: sẽ ưu tiên Local TeX Bridge nếu đang chạy, nếu không sẽ dùng Online. Bấm để tải local_tex_bridge.py.';
+    return;
   }
 
-  if (httpStatus === 413) {
-    return 'Lỗi 413: Dung lượng dự án gửi lên quá lớn. Hãy dùng nút "⚡ Dịch file này" hoặc giảm bớt ảnh nặng.';
+  const st = await checkLocalBridge(400);
+  if (st.ok) {
+    dot.className = 'w-1.5 h-1.5 rounded-full bg-emerald-500';
+    badge.title = 'Đã kết nối Local TeX Bridge (TeX Live / MiKTeX trên máy bạn) — biên dịch nhanh & chuẩn TikZ 100%!';
+  } else {
+    dot.className = 'w-1.5 h-1.5 rounded-full bg-slate-400';
+    badge.title =
+      'Chưa bật Local TeX Bridge. Bấm để tải local_tex_bridge.py và chạy: python local_tex_bridge.py (dùng trực tiếp TeX Live / MiKTeX trên máy bạn)';
   }
-  if (httpStatus === 504 || httpStatus === 502 || httpStatus === 524) {
-    return `Lỗi ${httpStatus}: Quá thời gian biên dịch (file quá lớn hoặc nhiều hình TikZ). Hãy bấm "⚡ Dịch file này" để dịch riêng từng bài.`;
-  }
+}
 
-  const lines = text.split(/\r?\n/);
-  const picked: string[] = [];
-  for (let i = 0; i < lines.length; i++) {
-    if (
-      lines[i].startsWith('!') ||
-      /Emergency stop|Fatal error|Undefined control sequence|File .* not found/i.test(lines[i])
-    ) {
-      picked.push(lines[i]);
-      if (lines[i + 1] && lines[i + 1].trim()) picked.push(lines[i + 1]);
-      if (picked.length >= 10) break;
+export function jumpToFileAndLine(fileRef: string | undefined, lineNum: number): void {
+  if (fileRef) {
+    const targetNorm = normalizeRelPath(fileRef).toLowerCase();
+    const matched =
+      state.projectFiles.find((f) => normalizeRelPath(f.path).toLowerCase() === targetNorm) ||
+      state.projectFiles.find((f) => f.path.toLowerCase().endsWith('/' + targetNorm));
+    if (matched && !matched.isBinary && matched.path !== state.activeFilePath) {
+      selectProjectFile(matched.path);
     }
   }
-  if (picked.length) return `Lỗi LaTeX (${httpStatus}):\n` + picked.join('\n');
-  return `Biên dịch thất bại (${httpStatus}): ${text.slice(0, 700)}`;
+  jumpEditorToLine(lineNum);
 }
 
 export async function compileEditorLatex(activeOnly = false): Promise<void> {
@@ -1173,6 +1158,9 @@ export async function compileEditorLatex(activeOnly = false): Promise<void> {
     return;
   }
 
+  const compiler = getSavedTexCompiler();
+  const backend = getSavedCompileBackend();
+
   if (btn) {
     btn.disabled = true;
     btn.textContent = '⏳ Đang dịch...';
@@ -1181,8 +1169,8 @@ export async function compileEditorLatex(activeOnly = false): Promise<void> {
   if (statusEl) {
     statusEl.className = 'text-xs rounded-lg p-2.5 border bg-indigo-50 border-indigo-200 text-indigo-800';
     statusEl.textContent = activeOnly
-      ? `Đang dịch nhanh ${targetFile.path}...`
-      : `Đang tối ưu & biên dịch ${targetFile.path}...`;
+      ? `Đang dịch nhanh ${targetFile.path} (${compiler})...`
+      : `Đang tối ưu & biên dịch ${targetFile.path} (${compiler})...`;
     statusEl.classList.remove('hidden');
   }
 
@@ -1191,14 +1179,7 @@ export async function compileEditorLatex(activeOnly = false): Promise<void> {
     let entryPath = targetFile.path;
 
     if (activeOnly && !/\\documentclass\b/.test(entryContent)) {
-      let preamble = String.raw`\documentclass[12pt,a4paper]{article}
-\usepackage[utf8]{vietnam}
-\usepackage{amsmath,amssymb,mathrsfs}
-\usepackage[top=1.5cm,bottom=1.8cm,left=1.5cm,right=1.5cm]{geometry}
-\usepackage[loigiai]{ex_test}
-\newcommand{\heva}[1]{\left\{\begin{aligned}#1\end{aligned}\right.}
-\newcommand{\hoac}[1]{\left[\begin{aligned}#1\end{aligned}\right.}
-`;
+      let preamble = buildFullMathPreamble('loigiai');
       if (mainFile?.content) {
         const bdIdx = mainFile.content.indexOf('\\begin{document}');
         if (bdIdx !== -1) preamble = mainFile.content.slice(0, bdIdx);
@@ -1217,57 +1198,16 @@ export async function compileEditorLatex(activeOnly = false): Promise<void> {
       else resources.push({ path: f.path, content: f.content });
     }
 
-    const neededSolDirs = new Set<string>();
-    for (const r of resources) {
-      if (typeof r.content !== 'string') continue;
-      const solRe = /\\Opensolutionfile\{[^}]+\}\[([^\]/]+)\/[^\]]+\]/g;
-      let sm: RegExpExecArray | null;
-      while ((sm = solRe.exec(r.content)) !== null) {
-        neededSolDirs.add(sm[1].trim());
-      }
-    }
-    for (const d of neededSolDirs) {
-      const keepPath = `${d}/.keep`;
-      if (!resources.some((r) => r.path === keepPath)) {
-        resources.push({ path: keepPath, content: '' });
-      }
-    }
+    const projectKey = `${mainFile?.path || 'main.tex'}_${state.projectFiles.length}`;
+    const result = await runLatexCompile({
+      compiler,
+      backend,
+      projectKey,
+      resources,
+    });
 
-    const usesExTest = resources.some((r) => typeof r.content === 'string' && /ex_test/.test(r.content));
-    const hasExTest = resources.some((r) => typeof r.path === 'string' && /(^|\/)ex_test\.sty$/i.test(r.path));
-    if (usesExTest && !hasExTest) {
-      const styContent = await getExTestSty();
-      resources.push({ path: 'ex_test.sty', content: styContent });
-    }
-
-    const payloadStr = JSON.stringify({ compiler: 'pdflatex', resources });
-    const sizeKB = Math.round(payloadStr.length / 1024);
-    if (statusEl) statusEl.textContent = `Đang biên dịch ${resources.length} file (${sizeKB} KB)...`;
-
-    const controller = new AbortController();
-    const timeoutId = window.setTimeout(() => controller.abort(), 90000);
-
-    let res: Response;
-    try {
-      res = await fetch('https://latex.ytotech.com/builds/sync', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: payloadStr,
-        signal: controller.signal,
-      });
-    } finally {
-      window.clearTimeout(timeoutId);
-    }
-
-    const contentType = res.headers.get('content-type') || '';
-    if (!res.ok || !contentType.includes('application/pdf')) {
-      const errText = await res.text();
-      throw new Error(extractLatexErrorSummary(errText, res.status));
-    }
-
-    const pdfBlob = await res.blob();
     if (lastEditorPdfUrl) URL.revokeObjectURL(lastEditorPdfUrl);
-    lastEditorPdfUrl = URL.createObjectURL(pdfBlob);
+    lastEditorPdfUrl = URL.createObjectURL(result.pdfBlob);
 
     placeholder?.classList.add('hidden');
     if (iframe) iframe.src = lastEditorPdfUrl;
@@ -1278,23 +1218,44 @@ export async function compileEditorLatex(activeOnly = false): Promise<void> {
       dlLink.classList.remove('hidden');
     }
 
+    const modeLabel = result.usedBackend === 'local' ? 'Máy cục bộ' : 'Online';
     const time = new Date().toLocaleTimeString('vi-VN', {
       hour: '2-digit',
       minute: '2-digit',
       second: '2-digit',
     });
-    if (meta) meta.textContent = `PDF • ${time}`;
+    if (meta) meta.textContent = `${modeLabel} • ${result.elapsedSec}s`;
     if (statusEl) {
+      const warnHtml = result.warnings.length
+        ? `<ul class="mt-1.5 list-disc pl-4 text-amber-800 space-y-0.5">${result.warnings.map((w) => `<li>${escapeHtml(w.text)}</li>`).join('')}</ul>`
+        : '';
       statusEl.className = 'text-xs rounded-lg p-2.5 border bg-emerald-50 border-emerald-200 text-emerald-800';
-      statusEl.textContent = `✓ Biên dịch xong ${resources.length} file (${sizeKB} KB) lúc ${time}`;
+      statusEl.innerHTML = `<div>✓ Biên dịch xong <b>${resources.length} file</b> bằng <b>${compiler}</b> (${modeLabel}) trong <b>${result.elapsedSec}s</b> lúc ${time}</div>${warnHtml}`;
     }
+    void refreshLocalBridgeIndicator();
   } catch (err) {
     if (statusEl) {
       statusEl.className =
-        'text-xs rounded-lg p-2.5 border bg-rose-50 border-rose-200 text-rose-800 mono whitespace-pre-wrap max-h-40 overflow-auto';
+        'text-xs rounded-lg p-2.5 border bg-rose-50 border-rose-200 text-rose-800 max-h-48 overflow-auto space-y-1.5';
       if (err instanceof DOMException && err.name === 'AbortError') {
         statusEl.textContent =
-          '⏱ Hết thời gian chờ (90 giây) do file quá lớn hoặc có quá nhiều hình TikZ. Hãy thử nút "⚡ Dịch file này" để dịch từng phần nhỏ.';
+          '⏱ Hết thời gian chờ do file quá lớn hoặc có quá nhiều hình TikZ. Hãy thử "⚡ Dịch file này" hoặc bật Local TeX Bridge (chạy trực tiếp bằng TeX Live / MiKTeX trên máy bạn).';
+      } else if (err instanceof LatexCompileError) {
+        const warnHtml = err.warnings.length
+          ? `<ul class="list-disc pl-4 text-amber-800 space-y-0.5">${err.warnings.map((w) => `<li>${escapeHtml(w.text)}</li>`).join('')}</ul>`
+          : '';
+        const listHtml = err.parsed.items.length
+          ? `<div class="space-y-1">${err.parsed.items
+              .map((it) => {
+                const loc = `${it.file ? it.file + ':' : ''}${it.line ? 'dòng ' + it.line : ''}`;
+                if (it.line) {
+                  return `<button type="button" onclick="jumpToFileAndLine('${escapeJsAttr(it.file || '')}', ${it.line})" class="w-full text-left px-2 py-1 rounded bg-white/80 hover:bg-rose-100 border border-rose-200 mono text-[11px] flex gap-2"><span class="font-bold text-rose-700 shrink-0">${escapeHtml(loc || 'Dòng ' + it.line)}</span><span class="truncate">${escapeHtml(it.message)}</span></button>`;
+                }
+                return `<div class="px-2 py-1 rounded bg-white/60 border border-rose-200 mono text-[11px]">${escapeHtml(it.message)}</div>`;
+              })
+              .join('')}</div>`
+          : '';
+        statusEl.innerHTML = `<div class="font-semibold">${escapeHtml(err.parsed.summary)}</div>${warnHtml}${listHtml}`;
       } else {
         statusEl.textContent = err instanceof Error ? err.message : String(err);
       }

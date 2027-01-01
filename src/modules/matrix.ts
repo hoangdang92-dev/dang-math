@@ -1,6 +1,13 @@
 import type { GeneratedExam, GeneratedExamItem, MatrixRow, QuestionItem, QuestionLevel } from '../types';
 import { saveState, state } from '../state';
-import { downloadTex, escapeAttr, escapeHtml, fileToBase64, getExTestSty, matchesIdPattern } from '../utils';
+import { downloadTex, escapeAttr, escapeHtml, fileToBase64, matchesIdPattern } from '../utils';
+import {
+  LatexCompileError,
+  buildFullMathPreamble,
+  getSavedCompileBackend,
+  getSavedTexCompiler,
+  runLatexCompile,
+} from './latexCompiler';
 import { callGeminiWithFallback, getPreferredModel, getSavedApiKey } from './aiAudit';
 import { extractBraceGroup, latexToLiveHtml, renderMath } from './latexPreview';
 import { showBanner, showCompactStatus } from './ui';
@@ -589,19 +596,13 @@ export function exportGeneratedExams(): void {
 function buildExamLatex(examIndex: number): string {
   const mode = (document.getElementById('pdf-mode') as HTMLSelectElement | null)?.value || 'dethi';
   const targetExams = examIndex >= 0 ? [state.generatedExams[examIndex]] : state.generatedExams;
-  let out = `\\documentclass[12pt,a4paper]{article}
-\\usepackage[utf8]{vietnam}
-\\usepackage[top=1.5cm,bottom=1.5cm,left=1.5cm,right=1.5cm]{geometry}
-\\usepackage{amsmath,amssymb,amsfonts}
-\\usepackage[${mode}]{ex_test}
-\\begin{document}
-`;
+  let out = buildFullMathPreamble(mode) + '\\begin{document}\n';
   targetExams.forEach((ex) => {
     out += `
 \\begin{center}
 {\\Large\\bfseries ĐỀ KIỂM TRA - MÃ ĐỀ ${ex.code}}
 \\end{center}
-\\Opensolutionfile{ans}[ans_${ex.code}]
+\\Opensolutionfile{ans}[ans/ans_${ex.code}]
 `;
     out += ex.items.map((q) => q.tex).join('\n\n');
     out += `
@@ -626,38 +627,27 @@ export async function compilePdfOnline(examIndex: number): Promise<void> {
       ? `de_thi_ma_${state.generatedExams[examIndex].code}.pdf`
       : 'de_thi_tong_hop.pdf';
 
+  const compiler = getSavedTexCompiler();
+  const backend = getSavedCompileBackend();
+
   if (btnAll) btnAll.disabled = true;
   if (statusEl) {
     statusEl.className = 'text-xs rounded-lg p-2.5 border bg-indigo-50 border-indigo-200 text-indigo-800';
-    statusEl.textContent = `Đang gửi mã LaTeX và ex_test.sty lên máy chủ biên dịch (${filename})... Vui lòng đợi 5-15 giây.`;
+    statusEl.textContent = `Đang biên dịch ${filename} (${compiler}, đầy đủ TikZ / tkz-tab / pgfplots / ex_test)...`;
     statusEl.classList.remove('hidden');
   }
 
   try {
-    const styContent = await getExTestSty();
     const texSource = buildExamLatex(examIndex);
-
-    const res = await fetch('https://latex.ytotech.com/builds/sync', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        compiler: 'pdflatex',
-        resources: [
-          { main: true, content: texSource },
-          { path: 'ex_test.sty', content: styContent },
-        ],
-      }),
+    const result = await runLatexCompile({
+      compiler,
+      backend,
+      projectKey: `matrix_exam_${filename}`,
+      resources: [{ main: true, path: 'main.tex', content: texSource }],
     });
 
-    const contentType = res.headers.get('content-type') || '';
-    if (!res.ok || !contentType.includes('application/pdf')) {
-      const errText = await res.text();
-      throw new Error(`Biên dịch thất bại (${res.status}): ${errText.slice(0, 600)}`);
-    }
-
-    const pdfBlob = await res.blob();
     if (lastMatrixPdfUrl) URL.revokeObjectURL(lastMatrixPdfUrl);
-    lastMatrixPdfUrl = URL.createObjectURL(pdfBlob);
+    lastMatrixPdfUrl = URL.createObjectURL(result.pdfBlob);
 
     const fnEl = document.getElementById('pdf-filename');
     if (fnEl) fnEl.textContent = filename;
@@ -671,14 +661,24 @@ export async function compilePdfOnline(examIndex: number): Promise<void> {
     previewBox?.classList.remove('hidden');
     previewBox?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 
+    const modeLabel = result.usedBackend === 'local' ? 'Máy cục bộ' : 'Online';
     if (statusEl) {
       statusEl.className = 'text-xs rounded-lg p-2.5 border bg-emerald-50 border-emerald-200 text-emerald-800';
-      statusEl.textContent = `✓ Đã biên dịch thành công ${filename}! Xem trước ngay bên dưới hoặc bấm "Tải file PDF".`;
+      statusEl.textContent = `✓ Đã biên dịch thành công ${filename} (${modeLabel}, ${result.elapsedSec}s)! Xem trước ngay bên dưới hoặc bấm "Tải file PDF".`;
     }
   } catch (err) {
     if (statusEl) {
-      statusEl.className = 'text-xs rounded-lg p-2.5 border bg-rose-50 border-rose-200 text-rose-800';
-      statusEl.textContent = `Lỗi biên dịch PDF: ${err instanceof Error ? err.message : String(err)}`;
+      statusEl.className = 'text-xs rounded-lg p-2.5 border bg-rose-50 border-rose-200 text-rose-800 whitespace-pre-wrap';
+      const msg =
+        err instanceof LatexCompileError
+          ? err.parsed.summary +
+            (err.parsed.items.length
+              ? '\n' + err.parsed.items.map((it) => `• ${it.line ? `Dòng ${it.line}: ` : ''}${it.message}`).join('\n')
+              : '')
+          : err instanceof Error
+            ? err.message
+            : String(err);
+      statusEl.textContent = `Lỗi biên dịch PDF: ${msg}`;
     }
   } finally {
     if (btnAll) btnAll.disabled = false;

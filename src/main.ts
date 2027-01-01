@@ -88,10 +88,14 @@ import {
   insertEditorSnippet,
   insertRawTexIntoEditor,
   jumpEditorToLine,
+  jumpToFileAndLine,
   loadActiveFileIntoEditor,
   loadSampleIntoEditor,
+  onTexBackendChange,
+  onTexCompilerChange,
   openEditorSearch,
   openFileInEditor,
+  refreshLocalBridgeIndicator,
   renderProjectFileList,
   resetEditorCache,
   selectProjectFile,
@@ -267,6 +271,9 @@ Object.assign(window, {
 
   // CodeMirror 6 Editor & Project ZIP
   compileEditorLatex,
+  onTexCompilerChange,
+  onTexBackendChange,
+  jumpToFileAndLine,
   insertEditorSnippet,
   toggleEditorComment,
   openEditorSearch,
@@ -343,6 +350,7 @@ async function bootstrap(): Promise<void> {
   renderStaging();
   renderProjectFileList();
   loadActiveFileIntoEditor();
+  void refreshLocalBridgeIndicator();
   initDriveSync();
 
   const dz = document.getElementById('drop-zone');

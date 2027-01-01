@@ -1,4 +1,4 @@
-const CACHE_NAME = 'dangmath-v35-cm6';
+const CACHE_NAME = 'dangmath-v36-tex';
 const STATIC_ASSETS = ['./', './index.html', './manifest.json', './icon.svg', './ex_test.sty'];
 
 self.addEventListener('install', (event) => {
