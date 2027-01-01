@@ -852,6 +852,53 @@ body { font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Ro
       background: #475569;
     }
 
+/* Floating context menu for Project Files sidebar */
+#file-context-menu {
+  position: fixed;
+  z-index: 60;
+  min-width: 190px;
+  max-width: 260px;
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.16);
+  padding: 4px;
+}
+.ctx-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  text-align: left;
+  padding: 6px 10px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: #1e293b;
+  transition: background-color 0.12s;
+}
+.ctx-menu-item:hover {
+  background: #eef2ff;
+  color: #312e81;
+}
+body.dark-theme #file-context-menu {
+  background: #1e293b;
+  border-color: #334155;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.5);
+}
+body.dark-theme .ctx-menu-item {
+  color: #e2e8f0;
+}
+body.dark-theme .ctx-menu-item:hover {
+  background: rgba(99, 102, 241, 0.25);
+  color: #ffffff;
+}
+body.dark-theme #project-file-search {
+  background: #0f172a;
+  border-color: #334155;
+  color: #f1f5f9;
+}
+
 
 /* Tailwind v4 explicit pointer cursor for buttons */
 button:not(:disabled) { cursor: pointer; }
