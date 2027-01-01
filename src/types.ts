@@ -2,7 +2,7 @@ export type QuestionType = 'ABCD' | 'TF' | 'TLN' | 'OTHER';
 export type AiStatus = 'idle' | 'loading' | 'ok' | 'fix' | 'error';
 export type QuestionLevel = '' | 'N' | 'H' | 'V' | 'C';
 export type AppTab = 'editor' | 'bank' | 'matrix' | 'templates' | 'ai';
-export type BankSubTab = 'bank' | 'ai';
+export type BankSubTab = 'bank' | 'ai' | 'migrate';
 export type PreviewMode = 'live' | 'pdf';
 
 export interface DuplicateMatch {

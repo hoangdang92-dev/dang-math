@@ -141,8 +141,11 @@
           <button id="subtab-btn-ai" onclick="switchBankSubTab('ai')" class="subtab-btn">
             ✨ Kiểm duyệt AI &amp; Lọc trùng <span id="subbadge-staging" class="px-1.5 py-0.2 text-[10px] rounded-full bg-amber-200 text-amber-950 font-bold">0</span>
           </button>
+          <button id="subtab-btn-migrate" onclick="switchBankSubTab('migrate')" class="subtab-btn">
+            🔄 Đổi ID cũ → mới
+          </button>
         </div>
-        <span class="text-[11px] text-slate-400">Quản lý kho câu hỏi, kiểm duyệt ID6 bằng Gemini AI và lọc câu trùng lặp</span>
+        <span class="text-[11px] text-slate-400">Quản lý kho câu hỏi, kiểm duyệt ID6 bằng Gemini AI, lọc trùng và chuyển đổi ID chương trình cũ</span>
       </div>
 
       <!-- Sub-tab 1: Question Bank -->
@@ -158,6 +161,9 @@
                 <input type="checkbox" id="chk-route-ai" class="rounded text-indigo-600" />
                 Gửi qua hàng chờ Kiểm duyệt AI trước
               </label>
+              <button onclick="openOcrModal()" class="px-2.5 py-1 rounded-lg bg-violet-600 hover:bg-violet-700 text-white font-semibold" title="Chụp/dán ảnh hoặc PDF đề thi → AI chuyển thành LaTeX ex_test">
+                📷 Ảnh/PDF → LaTeX
+              </button>
               <button onclick="loadSampleData()" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium">
                 Nạp dữ liệu mẫu
               </button>
@@ -400,6 +406,71 @@
       <div id="staging-list" class="space-y-3"></div>
     
       </div>
+
+      <!-- Sub-tab 3: Legacy ID6 -> New ID6 Migration Tool -->
+      <div id="subtab-migrate" class="hidden space-y-4">
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm space-y-2.5">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <h2 class="font-semibold text-sm text-slate-800">1. Nạp bảng ánh xạ ID6 cũ → mới</h2>
+              <div class="flex items-center gap-1.5 text-[11px]">
+                <select id="migrate-grade-hint" class="border border-slate-300 rounded px-1.5 py-1 bg-white">
+                  <option value="auto">Tất cả 10–12</option>
+                  <option value="0">Toán 10</option>
+                  <option value="1">Toán 11</option>
+                  <option value="2">Toán 12</option>
+                </select>
+                <input type="file" id="migrate-map-file" accept=".csv,.txt,.tsv,.json,.pdf,image/*" class="hidden" onchange="handleLegacyMapFile(this.files[0]); this.value='';" />
+                <button type="button" onclick="document.getElementById('migrate-map-file').click()" class="bg-indigo-600 hover:bg-indigo-700 text-white font-semibold px-2.5 py-1 rounded-lg">📄 Tải file (.csv/.json/.pdf)</button>
+              </div>
+            </div>
+            <p class="text-[11px] text-slate-500">Hỗ trợ dán từng dòng dạng <span class="mono font-semibold">2D1Y1-1 -&gt; 2D1N1-1</span> (hoặc <span class="mono">2D1?1-1 = 2D1?1-1</span>). Nếu tải file PDF/ảnh bảng ID cũ, Gemini AI sẽ tự lập bảng ánh xạ khớp danh mục GDPT 2018 (1.386 mã).</p>
+            <textarea id="migrate-map-input" rows="4" class="w-full border border-slate-300 rounded-lg p-2 text-xs mono focus:outline-none focus:ring-2 focus:ring-indigo-400" placeholder="2D1Y1-1 -> 2D1N1-1&#10;2D1B1-2 -> 2D1H1-2&#10;1H3?2-1 -> 1H8?2-1"></textarea>
+            <div class="flex flex-wrap gap-1.5 text-xs">
+              <button type="button" onclick="parseLegacyMapText()" class="bg-indigo-600 hover:bg-indigo-700 text-white font-semibold px-3 py-1.5 rounded-lg">＋ Nạp vào bảng</button>
+              <button type="button" onclick="extractLegacyIdsFromBank()" class="bg-amber-500 hover:bg-amber-600 text-white font-semibold px-3 py-1.5 rounded-lg">Lấy mã từ Ngân hàng</button>
+              <button type="button" onclick="exportLegacyMapJson()" class="bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium px-2.5 py-1.5 rounded-lg">Lưu JSON</button>
+              <button type="button" onclick="clearLegacyMap()" class="bg-rose-50 hover:bg-rose-100 text-rose-700 font-medium px-2.5 py-1.5 rounded-lg ml-auto">Xóa bảng</button>
+            </div>
+            <div id="migrate-status" class="text-xs text-slate-600"></div>
+          </div>
+
+          <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm space-y-2.5">
+            <h2 class="font-semibold text-sm text-slate-800">2. Áp dụng chuyển đổi hàng loạt</h2>
+            <p class="text-[11px] text-slate-500">Bạn có thể đổi mã trực tiếp trong <b>Ngân hàng ID6</b> hiện tại, hoặc nạp một file <span class="mono">.tex</span> chương trình cũ để tải về bản <span class="mono">_id6_moi.tex</span> (giữ nguyên toàn bộ công thức &amp; TikZ).</p>
+            <div class="p-3 rounded-xl border border-dashed border-emerald-300 bg-emerald-50/40 space-y-2">
+              <input type="file" id="migrate-tex-file" accept=".tex,.txt" class="hidden" onchange="handleLegacyTexUpload(this.files[0]); this.value='';" />
+              <div class="flex flex-wrap items-center gap-2 text-xs">
+                <button type="button" onclick="document.getElementById('migrate-tex-file').click()" class="bg-white hover:bg-slate-100 border border-emerald-300 text-emerald-800 font-semibold px-3 py-1.5 rounded-lg">📂 Chọn file .tex cũ</button>
+                <span id="migrate-tex-info" class="text-[11px] text-slate-600">Chưa nạp file .tex cũ</span>
+              </div>
+              <button type="button" onclick="applyLegacyMapAndDownloadTex()" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold py-2 rounded-lg shadow-sm">⬇ Đổi mã &amp; Tải file .tex mới</button>
+            </div>
+            <button type="button" onclick="applyLegacyMapToBank()" class="w-full bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold py-2 rounded-lg shadow-sm">🔄 Áp dụng đổi mã thẳng vào Ngân hàng ID6</button>
+          </div>
+        </div>
+
+        <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm space-y-2">
+          <div class="flex items-center justify-between">
+            <h3 class="font-bold text-xs text-slate-800">Bảng ánh xạ đang lưu (có thể sửa trực tiếp mã mới)</h3>
+            <span id="migrate-map-count" class="text-[11px] font-semibold text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded-full">0 cặp</span>
+          </div>
+          <div class="overflow-x-auto max-h-96 overflow-y-auto border border-slate-200 rounded-lg">
+            <table class="w-full text-xs border-collapse">
+              <thead class="sticky top-0 bg-slate-100 text-slate-700">
+                <tr>
+                  <th class="p-2 w-10">Bật</th>
+                  <th class="p-2 text-left w-36">ID cũ</th>
+                  <th class="p-2 text-left w-40">ID mới</th>
+                  <th class="p-2 text-left">Mô tả trong danh mục GDPT 2018 / Ghi chú</th>
+                  <th class="p-2 w-12">Xóa</th>
+                </tr>
+              </thead>
+              <tbody id="migrate-map-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
     </section>
 
     <!-- TAB 3: MATRIX -->
@@ -517,8 +588,17 @@
           <button onclick="exportAnswerKeyCsv()" class="bg-teal-600 hover:bg-teal-700 text-white font-medium px-3.5 py-2 rounded-lg" title="Xuất bảng đáp án mở bằng Excel (UTF-8 BOM)">
             📊 Bảng đáp án (.csv)
           </button>
-          <button onclick="exportAnswerKeyLatex()" class="bg-indigo-600 hover:bg-indigo-700 text-white font-medium px-3.5 py-2 rounded-lg" title="Xuất bảng đáp án định dạng LaTeX đẹp">
-            📋 Bảng đáp án (.tex)
+          <button onclick="exportAnswerKeyLatex()" class="bg-indigo-600 hover:bg-indigo-700 text-white font-medium px-3 py-2 rounded-lg" title="Xuất bảng đáp án định dạng LaTeX đẹp">
+            📋 Đáp án (.tex)
+          </button>
+          <button onclick="exportAnswerKeyXlsx()" class="bg-emerald-700 hover:bg-emerald-800 text-white font-medium px-3 py-2 rounded-lg" title="Xuất file Excel (.xlsx) thật gồm 2 sheet: Dap_an & Ma_ID6">
+            📗 Excel (.xlsx)
+          </button>
+          <button onclick="exportBubbleSheetTex()" class="bg-amber-600 hover:bg-amber-700 text-white font-medium px-3 py-2 rounded-lg" title="Tải phiếu tô trắc nghiệm 3 phần chuẩn in A4 (LaTeX)">
+            📝 Phiếu tô
+          </button>
+          <button onclick="exportExamsBundleZip()" class="bg-violet-600 hover:bg-violet-700 text-white font-semibold px-3 py-2 rounded-lg shadow-sm" title="Đóng gói từng mã đề thành file .tex riêng + CSV/TEX/XLSX + Phiếu tô + ex_test.sty">
+            📦 Bộ mã đề (.zip)
           </button>
           <label class="flex items-center gap-1.5 cursor-pointer select-none px-2 py-1.5 rounded-lg bg-slate-100 text-slate-700 ml-auto">
             <input type="checkbox" id="chk-exam-pretty" onchange="renderGeneratedExams()" class="rounded text-indigo-600" />
@@ -588,6 +668,10 @@
           <button onclick="insertEditorSnippet('\\heva{\n\t& \\\\\n\t& \n}')" class="bg-slate-100 hover:bg-slate-200 text-slate-700 px-2 py-1 rounded font-mono">\heva</button>
           <button onclick="insertEditorSnippet('$  $')" class="bg-sky-50 hover:bg-sky-100 text-sky-700 border border-sky-200 px-2 py-1 rounded font-mono font-semibold">$...$</button>
           <button onclick="toggleEditorComment()" class="bg-slate-100 hover:bg-slate-200 text-slate-700 px-2 py-1 rounded font-mono" title="Bật/tắt comment % cho các dòng đang chọn (Ctrl+T hoặc Ctrl+/)">% Comment</button>
+          <span class="h-4 w-px bg-slate-200 mx-0.5"></span>
+          <button onclick="openTikzModal()" class="bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 px-2 py-1 rounded font-semibold" title="Kho mẫu TikZ / BBT tkz-tab / hình 3D / bảng thống kê chèn 1 click">📐 Mẫu TikZ</button>
+          <button onclick="openOcrModal()" class="bg-violet-50 hover:bg-violet-100 text-violet-700 border border-violet-200 px-2 py-1 rounded font-semibold" title="Chụp/dán ảnh hoặc PDF đề thi → AI chuyển thành LaTeX ex_test">📷 Ảnh/PDF</button>
+          <button onclick="runEditorLint()" class="bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 px-2 py-1 rounded font-semibold flex items-center gap-1" title="Quét nhanh lỗi ex_test: thiếu \True, thiếu đáp án, ngoặc chưa đóng, thiếu \\ trước \hline">🩺 Kiểm tra <span id="editor-lint-badge" class="hidden"></span></button>
         </div>
         <div class="flex flex-wrap items-center gap-1 text-xs">
           <button onclick="openEditorSearch()" class="bg-slate-100 hover:bg-slate-200 text-slate-700 px-2 py-1 rounded font-medium" title="Tìm &amp; Thay thế (Ctrl+F / Ctrl+H)">🔍 Tìm</button>
@@ -601,8 +685,9 @@
         </div>
       </div>
 
-      <!-- Status bar -->
+      <!-- Status bar & Linter Panel -->
       <div id="editor-status" class="hidden text-xs rounded-lg px-2.5 py-1.5 border"></div>
+      <div id="editor-lint-panel" class="hidden"></div>
 
       <!-- Full-width resizable 3-pane layout: Compact Files | Wide Code Editor | Preview -->
       <div id="editor-split-root" class="editor-split-container">
@@ -664,6 +749,7 @@
                 <input type="checkbox" id="chk-live-sol" onchange="toggleLiveSolutions()" class="rounded text-indigo-600" checked />
                 <span>Lời giải</span>
               </label>
+              <button type="button" onclick="renderAllVisibleTikz()" class="ml-1 px-1.5 py-0.5 rounded bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 font-semibold text-[10px]" title="Dựng toàn bộ hình TikZ thành SVG qua Local TeX Bridge v1.1">📐 SVG</button>
               <span class="hidden sm:inline text-[10px] text-indigo-500 font-medium ml-1" title="Bấm vào nội dung bên xem trước để nhảy đúng dòng code và ngược lại">🎯 Đồng bộ 2 chiều</span>
             </div>
             <div class="flex items-center gap-2">
@@ -778,6 +864,94 @@
             </div>
             <div id="sim-search-results" class="space-y-3"></div>
           </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- MODAL: KHO MẪU TIKZ / BBT / HÌNH 3D / BẢNG -->
+    <div id="tikz-modal" class="hidden fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5" onclick="if(event.target===this) closeTikzModal()">
+      <div class="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-5xl max-h-[90vh] flex flex-col overflow-hidden">
+        <div class="bg-slate-100 px-4 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 class="font-bold text-sm text-slate-800">📐 Kho mẫu TikZ / Bảng biến thiên / Hình học 3D chuẩn</h3>
+            <p class="text-[11px] text-slate-500">Chèn 1 click vào vị trí con trỏ trong trình Soạn thảo LaTeX</p>
+          </div>
+          <button type="button" onclick="closeTikzModal()" class="text-slate-500 hover:text-slate-800 text-sm font-bold px-2 py-1 rounded-lg hover:bg-slate-200">✕ Đóng</button>
+        </div>
+        <div class="px-4 py-2.5 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2 bg-white">
+          <div class="flex flex-wrap items-center gap-1.5">
+            <button type="button" id="tikz-cat-all" onclick="filterTikzCategory('all')" class="px-3 py-1 rounded-lg text-xs font-semibold bg-indigo-600 text-white">Tất cả</button>
+            <button type="button" id="tikz-cat-3d" onclick="filterTikzCategory('3d')" class="px-3 py-1 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200">Hình học 3D</button>
+            <button type="button" id="tikz-cat-calculus" onclick="filterTikzCategory('calculus')" class="px-3 py-1 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200">Giải tích / BBT</button>
+            <button type="button" id="tikz-cat-plane" onclick="filterTikzCategory('plane')" class="px-3 py-1 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200">Hình phẳng</button>
+            <button type="button" id="tikz-cat-stats" onclick="filterTikzCategory('stats')" class="px-3 py-1 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200">Bảng / Biểu đồ</button>
+          </div>
+          <input type="text" id="tikz-search-input" oninput="renderTikzGallery()" placeholder="Tìm mẫu (VD: chóp, lăng trụ, tiệm cận...)" class="text-xs border border-slate-300 rounded-lg px-2.5 py-1.5 w-60" />
+        </div>
+        <div id="tikz-gallery-grid" class="flex-1 overflow-y-auto p-4 grid grid-cols-1 md:grid-cols-2 gap-3 bg-slate-50"></div>
+      </div>
+    </div>
+
+    <!-- MODAL: ẢNH / PDF -> LATEX EX_TEST (GEMINI VISION) -->
+    <div id="ocr-modal" class="hidden fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5" onclick="if(event.target===this) closeOcrModal()">
+      <div class="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-6xl max-h-[92vh] flex flex-col overflow-hidden">
+        <div class="bg-gradient-to-r from-violet-700 to-indigo-700 text-white px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 class="font-bold text-sm">📷 Chuyển Ảnh chụp / PDF đề thi → LaTeX <span class="mono">ex_test</span> + Tự gắn ID6</h3>
+            <p class="text-[11px] text-violet-100">Hỗ trợ tải file ảnh/PDF hoặc nhấn <b>Ctrl+V</b> để dán thẳng ảnh chụp màn hình!</p>
+          </div>
+          <button type="button" onclick="closeOcrModal()" class="text-white/80 hover:text-white text-sm font-bold px-2 py-1 rounded-lg hover:bg-white/15">✕ Đóng</button>
+        </div>
+        <div class="p-4 flex-1 overflow-y-auto space-y-3">
+          <div class="flex flex-wrap items-center gap-2 bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs">
+            <input type="file" id="ocr-file-input" accept="image/*,application/pdf" class="hidden" onchange="handleOcrFile(this.files[0]); this.value='';" />
+            <button type="button" onclick="document.getElementById('ocr-file-input').click()" class="bg-indigo-600 hover:bg-indigo-700 text-white font-semibold px-3 py-1.5 rounded-lg">📄 Chọn ảnh / PDF</button>
+            <select id="ocr-grade-hint" class="border border-slate-300 rounded-lg px-2 py-1.5 bg-white">
+              <option value="auto">Khối lớp: Tự động</option>
+              <option value="6">Toán 6</option>
+              <option value="7">Toán 7</option>
+              <option value="8">Toán 8</option>
+              <option value="9">Toán 9</option>
+              <option value="0">Toán 10</option>
+              <option value="1">Toán 11</option>
+              <option value="2">Toán 12</option>
+            </select>
+            <label class="flex items-center gap-1.5 cursor-pointer select-none">
+              <input type="checkbox" id="chk-ocr-id6" checked class="rounded text-indigo-600" />
+              <span>Tự gắn mã ID6</span>
+            </label>
+            <label class="flex items-center gap-1.5 cursor-pointer select-none">
+              <input type="checkbox" id="chk-ocr-solution" checked class="rounded text-indigo-600" />
+              <span>Tự giải nếu thiếu lời giải</span>
+            </label>
+            <button type="button" id="btn-run-ocr" onclick="runOcrConvert()" class="bg-violet-600 hover:bg-violet-700 text-white font-semibold px-4 py-1.5 rounded-lg shadow-sm ml-auto">✨ Chuyển sang LaTeX ex_test</button>
+          </div>
+          <div class="flex flex-wrap items-center gap-3">
+            <span id="ocr-file-info" class="text-xs text-slate-600">Chưa chọn ảnh / PDF. Có thể bấm <b>Ctrl+V</b> để dán ảnh chụp màn hình!</span>
+            <span id="ocr-status" class="text-xs ml-auto"></span>
+          </div>
+          <img id="ocr-image-preview" alt="Ảnh đề gốc" class="hidden max-h-40 rounded-lg border border-slate-200 shadow-xs" />
+
+          <div class="grid grid-cols-1 lg:grid-cols-2 gap-3">
+            <div class="flex flex-col space-y-1.5">
+              <div class="flex items-center justify-between text-xs font-semibold text-slate-700">
+                <span>Mã LaTeX kết quả (có thể sửa trực tiếp)</span>
+                <button type="button" onclick="copyOcrOutput()" class="text-indigo-600 hover:underline font-medium">📋 Copy</button>
+              </div>
+              <textarea id="ocr-output-tex" rows="12" oninput="renderOcrPreview()" class="w-full border border-slate-300 rounded-xl p-2.5 text-xs mono bg-slate-900 text-slate-100 focus:outline-none focus:ring-2 focus:ring-violet-400" placeholder="Mã LaTeX ex_test sau khi nhận diện sẽ xuất hiện ở đây..."></textarea>
+            </div>
+            <div class="flex flex-col space-y-1.5">
+              <span class="text-xs font-semibold text-slate-700">Xem trước công thức KaTeX</span>
+              <div id="ocr-live-preview" class="flex-1 min-h-[240px] max-h-[340px] overflow-y-auto border border-slate-200 rounded-xl p-3 bg-white text-sm">
+                <div class="text-xs text-slate-400 text-center py-8">Xem trước công thức KaTeX sẽ hiện ở đây.</div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="bg-slate-50 px-4 py-2.5 border-t border-slate-200 flex flex-wrap items-center justify-end gap-2 text-xs">
+          <button type="button" onclick="importOcrToBank(true)" class="bg-amber-500 hover:bg-amber-600 text-white font-semibold px-3.5 py-2 rounded-lg">🔍 Gửi sang Kiểm duyệt AI</button>
+          <button type="button" onclick="importOcrToBank(false)" class="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold px-3.5 py-2 rounded-lg">📚 Nạp vào Ngân hàng ID6</button>
+          <button type="button" onclick="insertOcrToEditor()" class="bg-indigo-600 hover:bg-indigo-700 text-white font-semibold px-4 py-2 rounded-lg">✏ Chèn vào Soạn thảo</button>
         </div>
       </div>
     </div>

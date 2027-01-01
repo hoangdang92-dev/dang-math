@@ -444,3 +444,62 @@ export async function runLatexCompile(req: CompileRequest): Promise<CompileResul
   const elapsedSec = Math.round((performance.now() - t0) / 100) / 10;
   return { pdfBlob, usedBackend: useLocal ? 'local' : 'online', elapsedSec, warnings };
 }
+
+const tikzSvgCache = new Map<string, string>();
+
+export function hashTikzCode(tikz: string): string {
+  let h = 2166136261;
+  for (let i = 0; i < tikz.length; i++) {
+    h ^= tikz.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return 'tkz_' + (h >>> 0).toString(36) + '_' + tikz.length.toString(36);
+}
+
+export function getCachedTikzSvg(hash: string): string | undefined {
+  return tikzSvgCache.get(hash);
+}
+
+/**
+ * Render a single `\begin{tikzpicture}...\end{tikzpicture}` snippet into a data-URI SVG
+ * via Local TeX Bridge v1.1 (exact TeX Live / MiKTeX output, cached in memory + on disk).
+ */
+export async function renderTikzSvgViaBridge(
+  tikzCode: string,
+  compiler?: TexCompiler
+): Promise<{ dataUri: string; cached: boolean }> {
+  const hash = hashTikzCode(tikzCode);
+  const existing = tikzSvgCache.get(hash);
+  if (existing) return { dataUri: existing, cached: true };
+
+  const activeCompiler = compiler || getSavedTexCompiler();
+  const ctrl = new AbortController();
+  const tid = window.setTimeout(() => ctrl.abort(), 45000);
+  try {
+    const res = await fetch(`${LOCAL_BRIDGE_URL}/render-tikz`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tikz: tikzCode, compiler: activeCompiler }),
+      signal: ctrl.signal,
+    });
+    if (!res.ok) {
+      let msg = `HTTP ${res.status}`;
+      try {
+        const j = (await res.json()) as { error?: string; logs?: string };
+        msg = j.error || msg;
+        if (j.logs) msg += ' — ' + j.logs.slice(-260).replace(/\s+/g, ' ');
+      } catch {
+        // ignore JSON parse failure
+      }
+      throw new Error(msg);
+    }
+    const svgText = await res.text();
+    const b64 = btoa(unescape(encodeURIComponent(svgText)));
+    const dataUri = `data:image/svg+xml;base64,${b64}`;
+    tikzSvgCache.set(hash, dataUri);
+    return { dataUri, cached: res.headers.get('X-Tikz-Cache') === 'hit' };
+  } finally {
+    window.clearTimeout(tid);
+  }
+}
+

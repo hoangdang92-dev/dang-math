@@ -934,3 +934,33 @@ button:not(:disabled) { cursor: pointer; }
   color: #e0e7ff;
 }
 
+/* Rendered LaTeX tabular tables inside Live Preview */
+.live-table-wrap {
+  margin: 10px auto;
+  overflow-x: auto;
+  display: flex;
+  justify-content: center;
+}
+.live-table {
+  border-collapse: collapse;
+  font-size: 0.88em;
+  background: #ffffff;
+  color: #111827;
+}
+.live-table td {
+  vertical-align: middle;
+  line-height: 1.35;
+}
+
+/* Inline SVG rendered via Local TeX Bridge */
+.live-tikz-svg-wrap {
+  margin: 10px auto;
+  padding: 8px;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  text-align: center;
+  overflow-x: auto;
+}
+
+

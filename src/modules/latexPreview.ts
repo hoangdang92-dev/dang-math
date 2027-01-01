@@ -1,7 +1,70 @@
 import renderMathInElement from 'katex/dist/contrib/auto-render.mjs';
 import { escapeHtml } from '../utils';
+import { getCachedTikzSvg, hashTikzCode, renderTikzSvgViaBridge } from './latexCompiler';
 
 export let liveFontSize = 15;
+
+const tikzRegistry = new Map<string, string>();
+
+function buildTikzPlaceholderHtml(rawTikz: string, extraCls = '', syncAttrs = ''): string {
+  const hash = hashTikzCode(rawTikz);
+  tikzRegistry.set(hash, rawTikz);
+  const cached = getCachedTikzSvg(hash);
+  if (cached) {
+    return `<div class="live-tikz-svg-wrap ${extraCls}" data-tikz-hash="${hash}" ${syncAttrs}><img src="${cached}" alt="Hình TikZ" class="max-w-full h-auto mx-auto block" /></div>`;
+  }
+  return `<div class="live-tikz-box ${extraCls}" data-tikz-hash="${hash}" ${syncAttrs}><span>📐 <b>Hình vẽ TikZ / Bảng biến thiên</b> — Bấm <b>F5</b> (PDF) hoặc</span> <button type="button" onclick="event.stopPropagation(); renderTikzByHash('${hash}', event)" class="ml-1 px-2 py-0.5 rounded bg-indigo-600 hover:bg-indigo-700 text-white text-[10.5px] font-semibold">Dựng SVG (Bridge)</button></div>`;
+}
+
+export async function renderTikzByHash(hash: string, ev?: Event): Promise<void> {
+  ev?.stopPropagation();
+  const code = tikzRegistry.get(hash);
+  if (!code) return;
+  const targets = Array.from(document.querySelectorAll<HTMLElement>(`[data-tikz-hash="${hash}"]`));
+  targets.forEach((el) => {
+    const btn = el.querySelector('button');
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = 'Đang dựng...';
+    }
+  });
+  try {
+    const { dataUri } = await renderTikzSvgViaBridge(code);
+    targets.forEach((el) => {
+      el.className = 'live-tikz-svg-wrap';
+      el.innerHTML = `<img src="${dataUri}" alt="Hình TikZ" class="max-w-full h-auto mx-auto block" />`;
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    targets.forEach((el) => {
+      const btn = el.querySelector('button');
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = 'Thử lại (Bridge)';
+      }
+      let errNode = el.querySelector('.tikz-inline-err') as HTMLElement | null;
+      if (!errNode) {
+        errNode = document.createElement('div');
+        errNode.className = 'tikz-inline-err text-[10.5px] text-rose-600 mt-1';
+        el.appendChild(errNode);
+      }
+      errNode.textContent =
+        /Failed to fetch|NetworkError|aborted/i.test(msg)
+          ? 'Chưa bật Local TeX Bridge (bấm nút Bridge trên thanh công cụ để tải local_tex_bridge.py v1.1).'
+          : `Lỗi dựng SVG: ${msg}`;
+    });
+  }
+}
+
+export async function renderAllVisibleTikz(): Promise<void> {
+  const paper = document.getElementById('editor-live-paper');
+  if (!paper) return;
+  const boxes = Array.from(paper.querySelectorAll<HTMLElement>('.live-tikz-box[data-tikz-hash]'));
+  for (const box of boxes) {
+    const h = box.getAttribute('data-tikz-hash');
+    if (h) await renderTikzByHash(h);
+  }
+}
 
 const KATEX_DELIMITERS = [
   { left: '$$', right: '$$', display: true },
@@ -34,6 +97,190 @@ export function extractBraceGroup(str: string, startIdx: number): { content: str
   return null;
 }
 
+/**
+ * Replace macros like `\heva{...}` or `\hoac{...}` using balanced brace matching
+ * so nested groups such as `\dfrac{\pi}{4}` inside the argument never get truncated!
+ */
+function replaceMacroWithBalancedBrace(
+  str: string,
+  macroName: string,
+  transform: (inner: string) => string
+): string {
+  const re = new RegExp(`\\\\${macroName}(?![a-zA-Z])\\s*\\{`, 'g');
+  let out = '';
+  let lastIdx = 0;
+  let m: RegExpExecArray | null;
+
+  while ((m = re.exec(str)) !== null) {
+    const braceStart = m.index + m[0].length - 1;
+    const grp = extractBraceGroup(str, braceStart);
+    if (!grp) continue;
+    // Recursively process nested occurrences inside the argument
+    const innerProcessed = replaceMacroWithBalancedBrace(grp.content, macroName, transform);
+    out += str.slice(lastIdx, m.index) + transform(innerProcessed);
+    lastIdx = grp.end;
+    re.lastIndex = grp.end;
+  }
+
+  return out + str.slice(lastIdx);
+}
+
+/**
+ * Split a LaTeX tabular body into rows (`\\`) and cells (`&`),
+ * respecting nested braces and math blocks.
+ */
+function splitOutsideBraces(str: string, delim: '\\\\' | '&'): string[] {
+  const parts: string[] = [];
+  let buf = '';
+  let depth = 0;
+  let inMath = false;
+
+  for (let i = 0; i < str.length; i++) {
+    const ch = str[i];
+    const prev = i > 0 ? str[i - 1] : '';
+
+    if (ch === '$' && prev !== '\\') {
+      inMath = !inMath;
+      buf += ch;
+      continue;
+    }
+    if (ch === '{' && prev !== '\\') depth++;
+    else if (ch === '}' && prev !== '\\' && depth > 0) depth--;
+
+    if (depth === 0 && !inMath) {
+      if (delim === '\\\\' && ch === '\\' && str[i + 1] === '\\') {
+        parts.push(buf);
+        buf = '';
+        i++; // skip second backslash
+        // Skip optional vertical spacing like [4pt]
+        if (str[i + 1] === '[') {
+          const endBr = str.indexOf(']', i + 2);
+          if (endBr !== -1) i = endBr;
+        }
+        continue;
+      }
+      if (delim === '&' && ch === '&' && prev !== '\\') {
+        parts.push(buf);
+        buf = '';
+        continue;
+      }
+    }
+    buf += ch;
+  }
+  parts.push(buf);
+  return parts;
+}
+
+/**
+ * Render a LaTeX `\begin{tabular}{colspec}...\end{tabular}` block into a clean HTML table.
+ */
+function renderTabularHtml(
+  colSpecRaw: string,
+  bodyRaw: string,
+  formatCell: (cell: string) => string
+): string {
+  // Parse simple column alignments (`l`, `c`, `r`, `p{...}`, `m{...}`, `|`)
+  const alignList: Array<'left' | 'center' | 'right'> = [];
+  let hasOuterBorder = colSpecRaw.includes('|');
+  for (let i = 0; i < colSpecRaw.length; i++) {
+    const c = colSpecRaw[i];
+    if (c === 'l') alignList.push('left');
+    else if (c === 'c') alignList.push('center');
+    else if (c === 'r') alignList.push('right');
+    else if ((c === 'p' || c === 'm' || c === 'b') && colSpecRaw[i + 1] === '{') {
+      alignList.push('left');
+      const g = extractBraceGroup(colSpecRaw, i + 1);
+      if (g) i = g.end - 1;
+    }
+  }
+
+  const rawRows = splitOutsideBraces(bodyRaw, '\\\\');
+  const rowsHtml: string[] = [];
+
+  for (const r of rawRows) {
+    let cleaned = r.replace(/\\hline\b|\\toprule\b|\\midrule\b|\\bottomrule\b|\\cline\{[^}]*\}/g, '').trim();
+    if (!cleaned) continue;
+    const rawCells = splitOutsideBraces(cleaned, '&');
+    const tds = rawCells
+      .map((cellRaw, cIdx) => {
+        let cell = cellRaw.trim();
+        let colspanAttr = '';
+        const mcMatch = cell.match(/^\\multicolumn\{(\d+)\}\{[^}]*\}\{/);
+        if (mcMatch) {
+          const span = Math.max(1, parseInt(mcMatch[1], 10) || 1);
+          colspanAttr = ` colspan="${span}"`;
+          const grp = extractBraceGroup(cell, mcMatch[0].length - 1);
+          if (grp) cell = grp.content.trim();
+        }
+        const align = alignList[cIdx] || 'center';
+        const borderCls = hasOuterBorder ? 'border border-slate-400' : 'border-y border-slate-300';
+        return `<td${colspanAttr} class="${borderCls} px-2 py-1" style="text-align:${align}">${formatCell(cell)}</td>`;
+      })
+      .join('');
+    rowsHtml.push(`<tr>${tds}</tr>`);
+  }
+
+  if (!rowsHtml.length) return '';
+  return `<div class="live-table-wrap"><table class="live-table"><tbody>${rowsHtml.join('')}</tbody></table></div>`;
+}
+
+function getListStyle(optRaw: string): 'disc' | 'decimal' | 'lower-alpha' | 'upper-alpha' | 'lower-roman' {
+  const opt = optRaw.trim();
+  if (!opt) return 'decimal';
+  if (/\\alph\*|(^|[^a-zA-Z])a\)|\(a\)|a\./.test(opt)) return 'lower-alpha';
+  if (/\\Alph\*|(^|[^a-zA-Z])A\)|\(A\)|A\./.test(opt)) return 'upper-alpha';
+  if (/\\roman\*|(^|[^a-zA-Z])i\)|\(i\)|i\./.test(opt)) return 'lower-roman';
+  return 'decimal';
+}
+
+function renderListHtml(
+  kind: 'itemize' | 'enumerate',
+  optRaw: string,
+  innerRaw: string,
+  formatText: (chunk: string) => string
+): string {
+  // Split on \item outside nested braces
+  const itemParts = innerRaw.split(/\\item\b/);
+  const items: string[] = [];
+
+  for (let i = 1; i < itemParts.length; i++) {
+    let seg = itemParts[i].trim();
+    if (!seg) continue;
+
+    // Handle optional custom item label like \item[a)] or \item[(1)]
+    let customLabel = '';
+    if (seg.startsWith('[')) {
+      const closeIdx = seg.indexOf(']');
+      if (closeIdx !== -1) {
+        customLabel = seg.slice(1, closeIdx).trim();
+        seg = seg.slice(closeIdx + 1).trim();
+      }
+    }
+
+    if (customLabel) {
+      items.push(
+        `<li class="list-none -ml-4 flex items-baseline gap-1.5"><span class="font-semibold shrink-0">${escapeHtml(customLabel)}</span><span>${formatText(seg)}</span></li>`
+      );
+    } else {
+      items.push(`<li>${formatText(seg)}</li>`);
+    }
+  }
+
+  if (!items.length) return '';
+  if (kind === 'itemize') {
+    return `<ul class="list-disc pl-6 my-1.5 space-y-1">${items.join('')}</ul>`;
+  }
+  const styleType = getListStyle(optRaw);
+  const clsMap: Record<string, string> = {
+    decimal: 'list-decimal',
+    'lower-alpha': 'list-[lower-alpha]',
+    'upper-alpha': 'list-[upper-alpha]',
+    'lower-roman': 'list-[lower-roman]',
+    disc: 'list-disc',
+  };
+  return `<ol class="${clsMap[styleType] || 'list-decimal'} pl-6 my-1.5 space-y-1">${items.join('')}</ol>`;
+}
+
 function countLinesUpTo(str: string, idx: number): number {
   let lines = 1;
   for (let i = 0; i < idx && i < str.length; i++) {
@@ -45,19 +292,21 @@ function countLinesUpTo(str: string, idx: number): number {
 /**
  * Safely format inline LaTeX to HTML while escaping raw HTML characters (`<`, `>`, `&`)
  * so math expressions like `$x < 2$ và $y > 3$` render safely without XSS or tag swallowing.
- * Note: KaTeX auto-render decodes HTML entities (`&lt;`, `&gt;`, `&amp;`) inside text nodes automatically.
+ * Supports:
+ * - Nested `\heva{...}` & `\hoac{...}` (via balanced brace matching!)
+ * - `\begin{tabular}...\end{tabular}` & nested `\begin{center}...\end{center}`
+ * - `\begin{enumerate}[a)]`, `\begin{itemize}`, `\item[label]`
+ * - Inline `\\` linebreaks OUTSIDE math mode without touching `\\` inside math!
  */
 export function formatInlineLatex(raw: string): string {
-  // Strip unescaped % comments first before escaping
+  // 1. Strip unescaped % comments first
   let s = raw.replace(/(^|[^\\])%[^\n]*/g, '$1');
-  // Convert custom LaTeX macros before HTML escaping
-  s = s.replace(/\\heva\s*\{([\s\S]*?)\}/g, '\\left\\{\\begin{aligned}$1\\end{aligned}\\right.');
-  s = s.replace(/\\hoac\s*\{([\s\S]*?)\}/g, '\\left[\\begin{aligned}$1\\end{aligned}\\right.');
 
-  // Escape HTML entities so raw user LaTeX cannot inject tags or break `<` / `>` math inequalities
-  s = escapeHtml(s);
+  // 2. Expand custom Vietnamese macros `\heva{...}` and `\hoac{...}` using BALANCED BRACES!
+  s = replaceMacroWithBalancedBrace(s, 'heva', (inner) => `\\left\\{\\begin{aligned}${inner}\\end{aligned}\\right.`);
+  s = replaceMacroWithBalancedBrace(s, 'hoac', (inner) => `\\left[\\begin{aligned}${inner}\\end{aligned}\\right.`);
 
-  // Use placeholders for HTML tags emitted by trusted LaTeX transformations
+  // 3. Stash rich structural HTML blocks generated from RAW LaTeX before escaping
   const htmlTags: string[] = [];
   const stash = (html: string): string => {
     const key = `\x00H${htmlTags.length}\x00`;
@@ -65,49 +314,78 @@ export function formatInlineLatex(raw: string): string {
     return key;
   };
 
-  s = s.replace(/\\begin\{tikzpicture\}[\s\S]*?\\end\{tikzpicture\}/g, () =>
-    stash('<div class="live-tikz-box">📐 <b>Hình vẽ TikZ / Bảng biến thiên</b> — Bấm <b>F5</b> để xem chuẩn PDF</div>')
+  // TikZ placeholder (supports cached inline SVG via Local TeX Bridge)
+  s = s.replace(/\\begin\{tikzpicture\}(?:\[[^\]]*\])?[\s\S]*?\\end\{tikzpicture\}/g, (match) =>
+    stash(buildTikzPlaceholderHtml(match))
   );
+
+  // Nested \begin{center}...\end{center} inside questions/solutions
+  s = s.replace(/\\begin\{center\}([\s\S]*?)\\end\{center\}/g, (_, inner: string) =>
+    stash(`<div class="my-2 text-center">${formatInlineLatex(inner)}</div>`)
+  );
+
+  // \begin{tabular}[pos]{colspec}...\end{tabular}
+  s = s.replace(
+    /\\begin\{tabular\}(?:\[[^\]]*\])?\{([^}]*)\}([\s\S]*?)\\end\{tabular\}/g,
+    (_, colSpec: string, body: string) => stash(renderTabularHtml(colSpec, body, formatInlineLatex))
+  );
+
+  // \begin{enumerate}[opt]...\end{enumerate} and \begin{itemize}[opt]...\end{itemize}
+  s = s.replace(
+    /\\begin\{(enumerate|itemize)\}(?:\[([^\]]*)\])?([\s\S]*?)\\end\{\1\}/g,
+    (_, kind: 'enumerate' | 'itemize', opt: string | undefined, inner: string) =>
+      stash(renderListHtml(kind, opt || '', inner, formatInlineLatex))
+  );
+
+  // \begin{immini}[opt]{left}{right}
   s = s.replace(
     /\\begin\{immini\}(?:\[[^\]]*\])?\{([\s\S]*?)\}\{([\s\S]*?)\}/g,
     (_, left: string, right: string) =>
       stash(
-        `<div class="grid grid-cols-1 md:grid-cols-3 gap-3 items-start my-1"><div class="md:col-span-2">${left}</div><div>${right}</div></div>`
+        `<div class="grid grid-cols-1 md:grid-cols-3 gap-3 items-start my-1"><div class="md:col-span-2">${formatInlineLatex(left)}</div><div>${formatInlineLatex(right)}</div></div>`
       )
   );
-  s = s.replace(/\\textbf\{([^}]*)\}/g, (_, t: string) => stash(`<b>${t}</b>`));
-  s = s.replace(/\\textit\{([^}]*)\}/g, (_, t: string) => stash(`<i>${t}</i>`));
-  s = s.replace(/\\emph\{([^}]*)\}/g, (_, t: string) => stash(`<i>${t}</i>`));
-  s = s.replace(/\\underline\{([^}]*)\}/g, (_, t: string) => stash(`<u>${t}</u>`));
-  s = s.replace(/\\begin\{itemize\}([\s\S]*?)\\end\{itemize\}/g, (_, inner: string) => {
-    const items = inner.split(/\\item\b/).map((x) => x.trim()).filter(Boolean);
-    return stash('<ul class="list-disc pl-6 my-1.5 space-y-1">' + items.map((x) => `<li>${x}</li>`).join('') + '</ul>');
-  });
-  s = s.replace(/\\begin\{enumerate\}([\s\S]*?)\\end\{enumerate\}/g, (_, inner: string) => {
-    const items = inner.split(/\\item\b/).map((x) => x.trim()).filter(Boolean);
-    return stash('<ol class="list-decimal pl-6 my-1.5 space-y-1">' + items.map((x) => `<li>${x}</li>`).join('') + '</ol>');
-  });
 
-  // Strip common layout/font commands & stray wrapping braces like `{\Large\bfseries TITLE}`
+  // 4. Protect math segments (`$$...$$`, `\[...\]`, `$...$`, `\(...\)`) while processing text outside math!
+  const mathSegs: string[] = [];
+  const stashMath = (m: string): string => {
+    const key = `\x00M${mathSegs.length}\x00`;
+    mathSegs.push(escapeHtml(m));
+    return key;
+  };
+  s = s.replace(/\$\$[\s\S]*?\$\$|\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\)|(?<!\\)\$[^$]+?(?<!\\)\$/g, stashMath);
+
+  // 5. Escape raw HTML outside math mode
+  s = escapeHtml(s);
+
+  // 6. Text formatting commands (safe balanced replacement outside math)
+  s = replaceMacroWithBalancedBrace(s, 'textbf', (t) => stash(`<b>${t}</b>`));
+  s = replaceMacroWithBalancedBrace(s, 'textit', (t) => stash(`<i>${t}</i>`));
+  s = replaceMacroWithBalancedBrace(s, 'emph', (t) => stash(`<i>${t}</i>`));
+  s = replaceMacroWithBalancedBrace(s, 'underline', (t) => stash(`<u>${t}</u>`));
+
+  // 7. Convert LaTeX `\\` linebreaks OUTSIDE math mode into <br/> (handles both inline `.\\ Vì` and EOL!)
+  s = s.replace(/\\\\(?:\[[^\]]*\])?/g, () => stash('<br/>'));
+  s = s.replace(/\\(?:newline|par)\b/g, () => stash('<br/>'));
+
+  // 8. Strip common layout/font commands & stray wrapping braces like `{\Large\bfseries TITLE}`
   s = s.replace(
-    /\\(?:Large|large|LARGE|huge|Huge|bfseries|itshape|mdseries|normalfont|centering|newpage|clearpage|noindent|medskip|smallskip|bigskip|hfill)\b/g,
-    ''
+    /\\(?:Large|large|LARGE|huge|Huge|bfseries|itshape|mdseries|normalfont|centering|newpage|clearpage|noindent|medskip|smallskip|bigskip|hfill|quad|qquad)\b/g,
+    ' '
   );
   s = s.replace(/\\Opensolutionfile[^\n]*|\\Closesolutionfile[^\n]*|\\input\{[^}]*\}|\\include\{[^}]*\}/g, '');
-  // Clean simple grouping braces outside math mode (e.g. `{ ĐỀ KIỂM TRA MẪU}`)
   s = s.replace(/^\s*\{([^{}$\\]+)\}\s*$/gm, '$1');
   s = s.replace(/\{\s*([^${}\\]+?)\s*\}/g, (full, inner: string, offset: number, whole: string) => {
-    // Only unwrap when preceded by whitespace/start/tag placeholder, not a LaTeX command like `\frac{1}{2}`
     const prev = offset > 0 ? whole[offset - 1] : '';
     if (prev && /[a-zA-Z\\}]/.test(prev)) return full;
     return inner;
   });
 
-  // Clean LaTeX linebreaks outside math (`\\` -> space/br when standalone)
-  s = s.replace(/\\\\\s*(?=\n|$)/g, () => stash('<br/>'));
-
-  // Restore stashed safe HTML tags
-  s = s.replace(/\x00H(\d+)\x00/g, (_, idx: string) => htmlTags[Number(idx)] ?? '');
+  // 9. Restore trusted HTML tags first (so nested \x00M inside \textbf{...} gets expanded), then math segments
+  for (let pass = 0; pass < 3 && s.includes('\x00H'); pass++) {
+    s = s.replace(/\x00H(\d+)\x00/g, (_, idx: string) => htmlTags[Number(idx)] ?? '');
+  }
+  s = s.replace(/\x00M(\d+)\x00/g, (_, idx: string) => mathSegs[Number(idx)] ?? '');
   return s;
 }
 
@@ -123,7 +401,7 @@ export function latexToLiveHtml(raw: string, includeHeader = true, startNum = 0)
   }
 
   const blockRegex =
-    /\\begin\{(ex|bt|vd|cau)\}(?:\[([^\]]*)\])?([\s\S]*?)\\end\{\1\}|\\section\*?\{([^}]*)\}|\\subsection\*?\{([^}]*)\}|\\begin\{center\}([\s\S]*?)\\end\{center\}|\\begin\{tikzpicture\}[\s\S]*?\\end\{tikzpicture\}/g;
+    /\\begin\{(ex|bt|vd|cau)\}(?:\[([^\]]*)\])?([\s\S]*?)\\end\{\1\}|\\section\*?\{([^}]*)\}|\\subsection\*?\{([^}]*)\}|\\begin\{center\}([\s\S]*?)\\end\{center\}|\\begin\{tikzpicture\}(?:\[[^\]]*\])?[\s\S]*?\\end\{tikzpicture\}/g;
 
   const outParts: string[] = [];
   let lastIdx = 0;
@@ -197,6 +475,12 @@ export function latexToLiveHtml(raw: string, includeHeader = true, startNum = 0)
       if (chMatch && chMatch.index !== undefined) {
         const isTF = !!chMatch[1];
         let idx = chMatch.index + chMatch[0].length;
+        // Skip optional layout argument like \choice[2]
+        while (idx < bodyPart.length && /\s/.test(bodyPart[idx])) idx++;
+        if (bodyPart[idx] === '[') {
+          const closeBracket = bodyPart.indexOf(']', idx);
+          if (closeBracket !== -1) idx = closeBracket + 1;
+        }
         const opts: string[] = [];
         for (let k = 0; k < 4; k++) {
           while (idx < bodyPart.length && /\s/.test(bodyPart[idx])) idx++;
@@ -251,7 +535,7 @@ export function latexToLiveHtml(raw: string, includeHeader = true, startNum = 0)
       );
     } else {
       outParts.push(
-        `<div class="live-tikz-box ${includeHeader ? 'sync-block' : ''}" ${syncClick}>📐 <b>Hình vẽ TikZ / Bảng biến thiên</b> — Bấm <b>F5</b> để xem chuẩn PDF</div>`
+        buildTikzPlaceholderHtml(m[0], includeHeader ? 'sync-block' : '', syncClick)
       );
     }
 

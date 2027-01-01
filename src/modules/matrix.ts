@@ -1,6 +1,7 @@
+import JSZip from 'jszip';
 import type { GeneratedExam, GeneratedExamItem, MatrixRow, QuestionItem, QuestionLevel } from '../types';
 import { saveState, state } from '../state';
-import { downloadTex, escapeAttr, escapeHtml, fileToBase64, matchesIdPattern } from '../utils';
+import { downloadTex, escapeAttr, escapeHtml, fileToBase64, getExTestSty, matchesIdPattern } from '../utils';
 import {
   LatexCompileError,
   buildFullMathPreamble,
@@ -11,6 +12,7 @@ import {
 import { callGeminiWithFallback, getPreferredModel, getSavedApiKey } from './aiAudit';
 import { extractBraceGroup, latexToLiveHtml, renderMath } from './latexPreview';
 import { showBanner, showCompactStatus } from './ui';
+import { buildXlsxBlob, triggerBlobDownload } from './xlsxExport';
 
 let lastMatrixPdfUrl: string | null = null;
 
@@ -591,6 +593,227 @@ export function exportGeneratedExams(): void {
   });
   if (wrap) out += `\\end{document}\n`;
   downloadTex('de_thi_da_tron.tex', out);
+}
+
+function buildAnswerKeyCsvText(): string {
+  const maxLen = Math.max(...state.generatedExams.map((ex) => ex.items.length), 0);
+  const csvEscape = (val: string) => `"${String(val).replace(/"/g, '""')}"`;
+  const lines: string[] = [];
+  lines.push(['Câu', 'Dạng', ...state.generatedExams.map((ex) => `Mã ${ex.code}`)].map(csvEscape).join(','));
+  for (let i = 0; i < maxLen; i++) {
+    const sampleType = state.generatedExams[0].items[i]?.type || '';
+    lines.push([String(i + 1), sampleType, ...state.generatedExams.map((ex) => ex.items[i]?.answer || '')].map(csvEscape).join(','));
+  }
+  lines.push('');
+  lines.push(['Mã ID6 theo mã đề'].map(csvEscape).join(','));
+  for (let i = 0; i < maxLen; i++) {
+    lines.push([String(i + 1), 'ID6', ...state.generatedExams.map((ex) => ex.items[i]?.id || '')].map(csvEscape).join(','));
+  }
+  return '\uFEFF' + lines.join('\r\n');
+}
+
+function buildAnswerKeyLatexText(): string {
+  const maxLen = Math.max(...state.generatedExams.map((ex) => ex.items.length), 0);
+  const colSpec = '|c|c|' + state.generatedExams.map(() => 'c|').join('');
+  const texEscape = (s: string) => s.replace(/([_%&#$])/g, '\\$1');
+  const headerCells = ['\\textbf{Câu}', '\\textbf{Dạng}', ...state.generatedExams.map((ex) => `\\textbf{Mã ${texEscape(ex.code)}}`)].join(' & ');
+  const rows: string[] = [];
+  for (let i = 0; i < maxLen; i++) {
+    const sampleType = state.generatedExams[0].items[i]?.type || '';
+    const cells = [String(i + 1), texEscape(sampleType), ...state.generatedExams.map((ex) => `\\textbf{${texEscape(ex.items[i]?.answer || '-')}}`)];
+    rows.push(cells.join(' & ') + ' \\\\ \\hline');
+  }
+  return `\\documentclass[12pt,a4paper]{article}
+\\usepackage[utf8]{vietnam}
+\\usepackage[top=1.5cm,bottom=1.5cm,left=1.5cm,right=1.5cm]{geometry}
+\\usepackage{longtable}
+\\begin{document}
+\\begin{center}
+{\\Large\\bfseries BẢNG ĐÁP ÁN TỔNG HỢP}
+\\end{center}
+\\begin{center}
+\\renewcommand{\\arraystretch}{1.35}
+\\begin{longtable}{${colSpec}}
+\\hline
+${headerCells} \\\\ \\hline
+\\endfirsthead
+\\hline
+${headerCells} \\\\ \\hline
+\\endhead
+${rows.join('\n')}
+\\end{longtable}
+\\end{center}
+\\end{document}
+`;
+}
+
+async function buildAnswerKeyXlsxBlob(): Promise<Blob> {
+  const maxLen = Math.max(...state.generatedExams.map((ex) => ex.items.length), 0);
+  const header = ['Câu', 'Dạng', ...state.generatedExams.map((ex) => `Mã ${ex.code}`)];
+  const ansRows: Array<Array<string | number>> = [header];
+  const idRows: Array<Array<string | number>> = [header];
+  for (let i = 0; i < maxLen; i++) {
+    const sampleType = state.generatedExams[0].items[i]?.type || '';
+    ansRows.push([i + 1, sampleType, ...state.generatedExams.map((ex) => ex.items[i]?.answer || '')]);
+    idRows.push([i + 1, sampleType, ...state.generatedExams.map((ex) => ex.items[i]?.id || '')]);
+  }
+  const widths = [8, 10, ...state.generatedExams.map(() => 14)];
+  return buildXlsxBlob([
+    { name: 'Dap_an', rows: ansRows, colWidths: widths },
+    { name: 'Ma_ID6', rows: idRows, colWidths: [8, 10, ...state.generatedExams.map(() => 16)] },
+  ]);
+}
+
+export async function exportAnswerKeyXlsx(): Promise<void> {
+  if (!state.generatedExams.length) {
+    alert('Hãy bấm "🔀 Trộn & Bốc đề ngay" trước.');
+    return;
+  }
+  try {
+    const blob = await buildAnswerKeyXlsxBlob();
+    triggerBlobDownload(blob, 'bang_dap_an.xlsx');
+    showCompactStatus('✓ Đã xuất bảng đáp án Excel (.xlsx) gồm 2 sheet: Dap_an & Ma_ID6');
+  } catch (err) {
+    showCompactStatus('Lỗi xuất .xlsx: ' + (err instanceof Error ? err.message : String(err)), true);
+  }
+}
+
+function buildBubbleSheetLatex(): string {
+  const sample = state.generatedExams[0];
+  const abcdCount = Math.max(sample.items.filter((i) => i.type === 'ABCD').length, 12);
+  const tfCount = Math.max(sample.items.filter((i) => i.type === 'TF').length, 4);
+  const tlnCount = Math.max(sample.items.filter((i) => i.type === 'TLN').length, 6);
+
+  const abcdRows: string[] = [];
+  for (let i = 1; i <= abcdCount; i++) {
+    abcdRows.push(`${i} & \\cir{A} & \\cir{B} & \\cir{C} & \\cir{D} \\\\`);
+  }
+  const tfRows: string[] = [];
+  for (let i = 1; i <= tfCount; i++) {
+    tfRows.push(`\\multicolumn{3}{|c|}{\\textbf{Câu ${i}}} \\\\ \\hline`);
+    ['a', 'b', 'c', 'd'].forEach((sub) => {
+      tfRows.push(`${sub}) & \\cir{Đ} & \\cir{S} \\\\`);
+    });
+    tfRows.push('\\hline');
+  }
+  const tlnBoxes: string[] = [];
+  for (let i = 1; i <= tlnCount; i++) {
+    tlnBoxes.push(`\\begin{tabular}{|c|c|c|c|}\\hline \\multicolumn{4}{|c|}{\\textbf{Câu ${i}}}\\\\ \\hline \\rule{0pt}{16pt} & & & \\\\ \\hline\\end{tabular}`);
+  }
+
+  return `\\documentclass[11pt,a4paper]{article}
+\\usepackage[utf8]{vietnam}
+\\usepackage[top=1.2cm,bottom=1.2cm,left=1.2cm,right=1.2cm]{geometry}
+\\usepackage{tikz}
+\\usepackage{array}
+\\newcommand{\\cir}[1]{\\tikz[baseline=-0.6ex]\\draw (0,0) circle (0.23cm) node{\\footnotesize #1};}
+\\pagestyle{empty}
+\\begin{document}
+\\begin{center}
+{\\Large\\bfseries PHIẾU TRẢ LỜI TRẮC NGHIỆM}\\\\[4pt]
+\\textit{(Theo cấu trúc 3 phần — dùng cho bộ đề gồm ${state.generatedExams.length} mã đề)}
+\\end{center}
+\\vspace{0.3cm}
+\\noindent\\begin{tabular}{|p{0.62\\textwidth}|p{0.32\\textwidth}|}
+\\hline
+Họ và tên: \\dotfill & \\textbf{Số báo danh:} \\dotfill \\\\[6pt]
+Lớp: \\dotfill \\quad Ngày thi: \\dotfill & \\textbf{Mã đề thi:} \\framebox[1.8cm]{\\rule{0pt}{12pt}} \\\\[4pt]
+\\hline
+\\end{tabular}
+
+\\vspace{0.4cm}
+\\noindent\\textbf{PHẦN I. Câu trắc nghiệm nhiều phương án lựa chọn (${abcdCount} câu)}\\\\[6pt]
+\\renewcommand{\\arraystretch}{1.45}
+\\begin{tabular}{|c|cccc|}
+\\hline
+\\textbf{Câu} & A & B & C & D \\\\ \\hline
+${abcdRows.join('\n')}
+\\hline
+\\end{tabular}
+
+\\vspace{0.4cm}
+\\noindent\\textbf{PHẦN II. Câu trắc nghiệm Đúng / Sai (${tfCount} câu)}\\\\[6pt]
+\\renewcommand{\\arraystretch}{1.35}
+\\begin{tabular}{|c|cc|}
+\\hline
+${tfRows.join('\n')}
+\\end{tabular}
+
+\\vspace{0.4cm}
+\\noindent\\textbf{PHẦN III. Câu trắc nghiệm trả lời ngắn (${tlnCount} câu)}\\\\[6pt]
+${tlnBoxes.join('\\quad ')}
+
+\\end{document}
+`;
+}
+
+export function exportBubbleSheetTex(): void {
+  if (!state.generatedExams.length) {
+    alert('Hãy bấm "🔀 Trộn & Bốc đề ngay" trước.');
+    return;
+  }
+  downloadTex('phieu_to_trac_nghiem.tex', buildBubbleSheetLatex());
+  showCompactStatus('✓ Đã tải phiếu tô trắc nghiệm (phieu_to_trac_nghiem.tex)');
+}
+
+/**
+ * Export all shuffled exam codes into a complete .zip bundle:
+ * one standalone .tex per code, combined .tex, answer keys (.csv, .tex, .xlsx),
+ * printable bubble sheet (.tex), and ex_test.sty (when available).
+ */
+export async function exportExamsBundleZip(): Promise<void> {
+  if (!state.generatedExams.length) {
+    alert('Hãy bấm "🔀 Trộn & Bốc đề ngay" trước.');
+    return;
+  }
+  try {
+    showCompactStatus('📦 Đang đóng gói bộ mã đề (.zip)...');
+    const mode = (document.getElementById('pdf-mode') as HTMLSelectElement | null)?.value || 'dethi';
+    const preamble = buildFullMathPreamble(mode);
+    const zip = new JSZip();
+
+    let combined = `${preamble}\\begin{document}\n\n`;
+    for (const ex of state.generatedExams) {
+      const single = `${preamble}\\begin{document}
+\\begin{center}
+{\\Large\\bfseries ĐỀ KIỂM TRA - MÃ ĐỀ ${ex.code}}
+\\end{center}
+\\Opensolutionfile{ans}[ans/ans_${ex.code}]
+
+${ex.items.map((q) => q.tex).join('\n\n')}
+
+\\Closesolutionfile{ans}
+\\end{document}
+`;
+      zip.file(`ma_de/de_ma_${ex.code}.tex`, single);
+      combined += `% ============== MÃ ĐỀ ${ex.code} ==============\n\\begin{center}{\\Large\\bfseries ĐỀ KIỂM TRA - MÃ ĐỀ ${ex.code}}\\end{center}\n\\Opensolutionfile{ans}[ans/ans_${ex.code}]\n\n${ex.items.map((q) => q.tex).join('\n\n')}\n\n\\Closesolutionfile{ans}\n\\newpage\n\n`;
+    }
+    combined += '\\end{document}\n';
+    zip.file('de_tong_hop.tex', combined);
+    zip.file('bang_dap_an.csv', buildAnswerKeyCsvText());
+    zip.file('bang_dap_an.tex', buildAnswerKeyLatexText());
+    zip.file('bang_dap_an.xlsx', await buildAnswerKeyXlsxBlob());
+    zip.file('phieu_to_trac_nghiem.tex', buildBubbleSheetLatex());
+
+    let hasSty = false;
+    try {
+      const sty = await getExTestSty();
+      zip.file('ex_test.sty', sty);
+      zip.file('ma_de/ex_test.sty', sty);
+      hasSty = true;
+    } catch {
+      // Optional
+    }
+
+    const blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE' });
+    const filename = `bo_de_da_tron_${state.generatedExams.length}_ma.zip`;
+    triggerBlobDownload(blob, filename);
+    showCompactStatus(
+      `✓ Đã tải ${filename} (${state.generatedExams.length} file đề riêng + CSV/TEX/XLSX + Phiếu tô${hasSty ? ' + ex_test.sty' : ''})`
+    );
+  } catch (err) {
+    showCompactStatus('Lỗi đóng gói bộ đề: ' + (err instanceof Error ? err.message : String(err)), true);
+  }
 }
 
 function buildExamLatex(examIndex: number): string {
