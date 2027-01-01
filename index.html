@@ -187,27 +187,27 @@
       </div>
 
       <!-- Sync from auto-toanmath -->
-      <div class="bg-gradient-to-r from-emerald-50 to-sky-50 rounded-xl border border-emerald-200 p-4 shadow-sm space-y-3">
+      <div class="atm-sync-card rounded-xl p-4 shadow-sm space-y-3">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 class="font-semibold text-emerald-900 text-sm">🤖 Đồng bộ đề mới từ <span class="mono">auto-toanmath</span></h2>
-            <p class="text-xs text-slate-600">Tự tải câu hỏi đã convert từ GitHub (lọc trùng tự động, tuân theo tùy chọn hàng chờ AI ở trên) hoặc mở nguyên file <span class="mono">.tex</span> vào trình soạn thảo.</p>
+            <p class="text-xs text-slate-600 mt-0.5">Tự tải câu hỏi đã convert từ GitHub (lọc trùng tự động, tuân theo tùy chọn hàng chờ AI ở trên) hoặc mở nguyên file <span class="mono">.tex</span> vào trình soạn thảo.</p>
           </div>
           <div class="flex flex-wrap items-center gap-1.5 text-xs">
-            <input type="text" id="atm-repo-input" value="hoangdang92-dev/auto-toanmath" class="border border-emerald-300 bg-white rounded-lg px-2 py-1 text-xs mono w-56" placeholder="owner/repo" />
-            <button type="button" onclick="saveAutoToanMathRepo()" class="px-2.5 py-1 rounded-lg bg-white hover:bg-slate-100 border border-emerald-300 text-emerald-800 font-medium">Lưu</button>
+            <input type="text" id="atm-repo-input" value="hoangdang92-dev/auto-toanmath" class="border border-emerald-300 bg-white rounded-lg px-2.5 py-1.5 text-xs mono w-60" placeholder="owner/repo" />
+            <button type="button" onclick="saveAutoToanMathRepo()" class="atm-btn-ghost py-1.5 px-3">Lưu</button>
           </div>
         </div>
         <div class="flex flex-wrap items-center gap-2">
-          <button id="btn-atm-sync" type="button" onclick="syncFromAutoToanMath()" class="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-sm">
+          <button id="btn-atm-sync" type="button" onclick="syncFromAutoToanMath()" class="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-sm transition">
             📥 Đồng bộ câu hỏi mới
           </button>
-          <button type="button" onclick="toggleAutoToanMathExams()" class="px-3 py-1.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 text-xs font-medium">
+          <button type="button" onclick="toggleAutoToanMathExams()" class="atm-btn-ghost py-1.5 px-3">
             📂 Xem danh sách đề gốc
           </button>
           <span id="atm-sync-status" class="text-xs text-slate-600"></span>
         </div>
-        <div id="atm-exams-panel" class="hidden pt-2 border-t border-emerald-200/70">
+        <div id="atm-exams-panel" class="hidden pt-3 border-t border-emerald-200/70">
           <div id="atm-exams-list"></div>
         </div>
       </div>
