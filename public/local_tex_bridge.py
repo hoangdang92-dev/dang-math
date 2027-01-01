@@ -40,7 +40,119 @@ def detect_tools() -> dict[str, bool]:
         "pdflatex": shutil.which("pdflatex") is not None,
         "xelatex": shutil.which("xelatex") is not None,
         "lualatex": shutil.which("lualatex") is not None,
+        "pdftocairo": shutil.which("pdftocairo") is not None,
+        "pdf2svg": shutil.which("pdf2svg") is not None,
+        "dvisvgm": shutil.which("dvisvgm") is not None,
     }
+
+
+DEFAULT_TIKZ_PREAMBLE = r"""\documentclass[tikz,border=4pt]{standalone}
+\usepackage[utf8]{vietnam}
+\usepackage{amsmath,amssymb,amsfonts,mathrsfs,mathtools}
+\usepackage[dvipsnames,svgnames,table]{xcolor}
+\usepackage{tikz}
+\usepackage{tkz-tab}
+\usepackage{tkz-euclide}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+\usetikzlibrary{calc,angles,quotes,intersections,patterns,arrows.meta,positioning,backgrounds,shapes.geometric}
+\providecommand{\heva}[1]{\left\{\begin{aligned}#1\end{aligned}\right.}
+\providecommand{\hoac}[1]{\left[\begin{aligned}#1\end{aligned}\right.}
+"""
+
+
+def convert_pdf_to_svg(pdf_path: Path, svg_path: Path, tools: dict[str, bool]) -> tuple[bool, str]:
+    if tools.get("pdftocairo"):
+        out_prefix = str(svg_path.with_suffix(""))
+        res = subprocess.run(
+            ["pdftocairo", "-svg", "-l", "1", str(pdf_path), out_prefix],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            timeout=30,
+        )
+        # pdftocairo -svg writes <prefix>.svg when single output filename given without extension, or exact path if .svg given
+        candidate = svg_path
+        if not candidate.exists() and Path(out_prefix).exists():
+            Path(out_prefix).rename(candidate)
+        if candidate.exists():
+            return True, ""
+        # Fallback: pass explicit .svg path
+        res2 = subprocess.run(
+            ["pdftocairo", "-svg", str(pdf_path), str(svg_path)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            timeout=30,
+        )
+        if svg_path.exists():
+            return True, ""
+        return False, (res2.stdout or res.stdout).decode("utf-8", errors="replace")[-1000:]
+
+    if tools.get("pdf2svg"):
+        res = subprocess.run(
+            ["pdf2svg", str(pdf_path), str(svg_path), "1"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            timeout=30,
+        )
+        if svg_path.exists():
+            return True, ""
+        return False, res.stdout.decode("utf-8", errors="replace")[-1000:]
+
+    if tools.get("dvisvgm"):
+        res = subprocess.run(
+            ["dvisvgm", "--pdf", "--no-fonts", "-o", str(svg_path), str(pdf_path)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            timeout=30,
+        )
+        if svg_path.exists():
+            return True, ""
+        return False, res.stdout.decode("utf-8", errors="replace")[-1000:]
+
+    return False, "Chưa thấy công cụ chuyển PDF→SVG (cài pdftocairo / poppler, pdf2svg hoặc dvisvgm)."
+
+
+def render_tikz_svg(tikz_code: str, compiler: str = "pdflatex") -> tuple[bool, bytes | None, str, bool]:
+    tools = detect_tools()
+    if not tools.get(compiler):
+        return False, None, f"Không tìm thấy '{compiler}' trong PATH.", False
+
+    cache_dir = CACHE_ROOT / "tikz_svg"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    digest = hashlib.sha256(f"{compiler}\n{tikz_code}".encode("utf-8")).hexdigest()[:24]
+    svg_cache = cache_dir / f"{digest}.svg"
+    if svg_cache.exists() and svg_cache.stat().st_size > 20:
+        return True, svg_cache.read_bytes(), "", True
+
+    work_dir = cache_dir / f"tmp_{digest}"
+    work_dir.mkdir(parents=True, exist_ok=True)
+    tex_file = work_dir / "fig.tex"
+    pdf_file = work_dir / "fig.pdf"
+    svg_file = work_dir / "fig.svg"
+    tex_src = f"{DEFAULT_TIKZ_PREAMBLE}\\begin{{document}}\n{tikz_code}\n\\end{{document}}\n"
+    tex_file.write_text(tex_src, encoding="utf-8")
+
+    try:
+        res = subprocess.run(
+            [compiler, "-interaction=nonstopmode", "-file-line-error", "fig.tex"],
+            cwd=str(work_dir),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            timeout=45,
+        )
+        if not pdf_file.exists() or res.returncode != 0:
+            log_text = res.stdout.decode("utf-8", errors="replace")[-4000:]
+            return False, None, log_text, False
+
+        ok_svg, err_svg = convert_pdf_to_svg(pdf_file, svg_file, tools)
+        if not ok_svg or not svg_file.exists():
+            return False, None, err_svg, False
+
+        svg_bytes = svg_file.read_bytes()
+        svg_cache.write_bytes(svg_bytes)
+        return True, svg_bytes, "", False
+    finally:
+        shutil.rmtree(work_dir, ignore_errors=True)
 
 
 def safe_rel_path(raw: str) -> Path:
@@ -180,7 +292,7 @@ class BridgeHandler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:  # noqa: N802
         if self.path.split("?")[0] == "/health":
-            payload = json.dumps({"ok": True, "version": "1.0", "tools": detect_tools()}).encode("utf-8")
+            payload = json.dumps({"ok": True, "version": "1.1", "tools": detect_tools()}).encode("utf-8")
             self.send_response(200)
             self._set_cors()
             self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -193,7 +305,46 @@ class BridgeHandler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def do_POST(self) -> None:  # noqa: N802
-        if self.path.split("?")[0] != "/compile":
+        route = self.path.split("?")[0]
+        if route == "/render-tikz":
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                body = json.loads(self.rfile.read(length).decode("utf-8"))
+            except Exception as exc:
+                self._send_json(400, {"error": f"JSON không hợp lệ: {exc}"})
+                return
+
+            tikz_code = str(body.get("tikz", "")).strip()
+            if not tikz_code or "\\begin{tikzpicture}" not in tikz_code:
+                self._send_json(400, {"error": "Thiếu khối \\begin{tikzpicture}...\\end{tikzpicture}."})
+                return
+
+            compiler = str(body.get("compiler", "pdflatex")).lower()
+            if compiler not in ALLOWED_COMPILERS:
+                compiler = "pdflatex"
+
+            try:
+                ok, svg_bytes, err_log, cached = render_tikz_svg(tikz_code, compiler)
+            except subprocess.TimeoutExpired:
+                self._send_json(504, {"error": "Quá thời gian dựng SVG TikZ (45 giây)."})
+                return
+            except Exception as exc:
+                self._send_json(500, {"error": str(exc)})
+                return
+
+            if ok and svg_bytes is not None:
+                self.send_response(200)
+                self._set_cors()
+                self.send_header("Content-Type", "image/svg+xml; charset=utf-8")
+                self.send_header("X-Tikz-Cache", "hit" if cached else "miss")
+                self.send_header("Content-Length", str(len(svg_bytes)))
+                self.end_headers()
+                self.wfile.write(svg_bytes)
+            else:
+                self._send_json(400, {"error": "Không dựng được SVG TikZ.", "logs": err_log})
+            return
+
+        if route != "/compile":
             self.send_response(404)
             self._set_cors()
             self.end_headers()

@@ -63,6 +63,7 @@ import {
   type TexCompiler,
 } from './latexCompiler';
 import { renderLivePreviewNow, syncPreviewToLine } from './latexPreview';
+import { lintLatexDocument } from './texLinter';
 import { showCompactStatus, switchTab } from './ui';
 
 export const LATEX_COMMANDS: LatexCommand[] = [
@@ -1297,3 +1298,76 @@ export function initEditorShortcuts(): void {
     true
   );
 }
+
+export function closeEditorLint(): void {
+  document.getElementById('editor-lint-panel')?.classList.add('hidden');
+}
+
+export function runEditorLint(): void {
+  const snapshot = getEditorSnapshot();
+  const panel = document.getElementById('editor-lint-panel');
+  const badge = document.getElementById('editor-lint-badge');
+  const issues = lintLatexDocument(snapshot.text);
+
+  const errCount = issues.filter((i) => i.severity === 'error').length;
+  const warnCount = issues.filter((i) => i.severity === 'warning').length;
+  const infoCount = issues.filter((i) => i.severity === 'info').length;
+
+  if (badge) {
+    if (errCount > 0) {
+      badge.textContent = String(errCount + warnCount);
+      badge.className = 'px-1.5 py-0.2 rounded-full text-[10px] font-bold bg-rose-600 text-white';
+    } else if (warnCount > 0) {
+      badge.textContent = String(warnCount);
+      badge.className = 'px-1.5 py-0.2 rounded-full text-[10px] font-bold bg-amber-500 text-white';
+    } else {
+      badge.textContent = '✓';
+      badge.className = 'px-1.5 py-0.2 rounded-full text-[10px] font-bold bg-emerald-600 text-white';
+    }
+  }
+
+  if (!panel) return;
+  panel.classList.remove('hidden');
+
+  if (!issues.length) {
+    panel.className =
+      'text-xs rounded-lg px-3 py-2 border bg-emerald-50 border-emerald-200 text-emerald-800 flex items-center justify-between';
+    panel.innerHTML =
+      '<span>✓ <b>Không phát hiện lỗi!</b> Cấu trúc môi trường, ngoặc nhọn, công thức `$`, câu hỏi `ex_test` và bảng biểu đều ổn.</span><button type="button" onclick="closeEditorLint()" class="text-slate-400 hover:text-slate-700 font-bold ml-2">✕</button>';
+    showCompactStatus('✓ Kiểm tra đề: không có lỗi');
+    return;
+  }
+
+  const sevBadge: Record<string, string> = {
+    error: 'bg-rose-100 text-rose-800 border-rose-200',
+    warning: 'bg-amber-100 text-amber-800 border-amber-200',
+    info: 'bg-sky-100 text-sky-800 border-sky-200',
+  };
+  const sevLabel: Record<string, string> = {
+    error: 'LỖI',
+    warning: 'CẢNH BÁO',
+    info: 'GỢI Ý',
+  };
+
+  panel.className = 'text-xs rounded-lg p-2.5 border bg-white border-slate-300 shadow-xs space-y-1.5 max-h-48 overflow-auto';
+  panel.innerHTML =
+    `<div class="flex items-center justify-between border-b border-slate-100 pb-1">
+      <div class="font-bold text-slate-800">🩺 Kết quả kiểm tra <span class="text-rose-600">${errCount} lỗi</span> • <span class="text-amber-600">${warnCount} cảnh báo</span> • <span class="text-sky-600">${infoCount} gợi ý</span> <span class="font-normal text-slate-400">(bấm dòng để nhảy thẳng tới code)</span></div>
+      <button type="button" onclick="closeEditorLint()" class="text-slate-400 hover:text-slate-700 font-bold px-1">✕</button>
+    </div>
+    <div class="space-y-1">` +
+    issues
+      .map(
+        (it) =>
+          `<button type="button" onclick="jumpEditorToLine(${it.line})" class="w-full text-left px-2 py-1 rounded border ${sevBadge[it.severity]} hover:brightness-95 flex items-center gap-2">
+            <span class="font-bold text-[10px] shrink-0">${sevLabel[it.severity]}</span>
+            <span class="mono font-bold text-[11px] shrink-0">Dòng ${it.line}</span>
+            <span class="truncate">${escapeHtml(it.message)}</span>
+          </button>`
+      )
+      .join('') +
+    '</div>';
+
+  showCompactStatus(`🩺 Kiểm tra xong: ${errCount} lỗi, ${warnCount} cảnh báo`, errCount > 0);
+}
+

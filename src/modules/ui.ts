@@ -8,6 +8,7 @@ export let activeBankSubTab: BankSubTab = 'bank';
 export interface UiHooks {
   onRenderBank?: () => void;
   onRenderStaging?: () => void;
+  onRenderMigrate?: () => void;
   onRenderMatrix?: () => void;
   onRenderTemplates?: () => void;
   onEnterEditor?: () => void;
@@ -33,7 +34,7 @@ export function updateBadges(): void {
 
 export function switchBankSubTab(sub: BankSubTab): void {
   activeBankSubTab = sub;
-  (['bank', 'ai'] as const).forEach((s) => {
+  (['bank', 'ai', 'migrate'] as const).forEach((s) => {
     const panel = document.getElementById('subtab-' + s);
     const btn = document.getElementById('subtab-btn-' + s);
     if (panel) panel.classList.toggle('hidden', s !== sub);
@@ -41,6 +42,7 @@ export function switchBankSubTab(sub: BankSubTab): void {
   });
   if (sub === 'ai') hooks.onRenderStaging?.();
   if (sub === 'bank') hooks.onRenderBank?.();
+  if (sub === 'migrate') hooks.onRenderMigrate?.();
 }
 
 export function switchTab(tab: AppTab): void {

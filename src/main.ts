@@ -20,7 +20,9 @@ import {
 } from './modules/ui';
 import {
   adjustLiveZoom,
+  renderAllVisibleTikz,
   renderLivePreviewNow,
+  renderTikzByHash,
   setEditorReader,
   toggleLiveSolutions,
 } from './modules/latexPreview';
@@ -65,6 +67,9 @@ import {
   compilePdfOnline,
   exportAnswerKeyCsv,
   exportAnswerKeyLatex,
+  exportAnswerKeyXlsx,
+  exportBubbleSheetTex,
+  exportExamsBundleZip,
   exportGeneratedExams,
   extractMatrixFromFile,
   generateExams,
@@ -77,6 +82,7 @@ import {
 } from './modules/matrix';
 import {
   closeAllEditorTabs,
+  closeEditorLint,
   closeEditorTab,
   compileEditorLatex,
   createNewProjectFile,
@@ -98,6 +104,7 @@ import {
   refreshLocalBridgeIndicator,
   renderProjectFileList,
   resetEditorCache,
+  runEditorLint,
   selectProjectFile,
   setMainFile,
   setPreviewMode,
@@ -150,6 +157,42 @@ import {
   syncFromAutoToanMath,
   toggleAutoToanMathExams,
 } from './modules/autoToanMath';
+import {
+  closeTikzModal,
+  copyTikzSnippetById,
+  filterTikzCategory,
+  insertTikzSnippetById,
+  openTikzModal,
+  renderTikzGallery,
+  setTikzInsertHandler,
+} from './modules/tikzSnippets';
+import {
+  closeOcrModal,
+  copyOcrOutput,
+  handleOcrFile,
+  importOcrToBank,
+  initOcrPasteListener,
+  insertOcrToEditor,
+  openOcrModal,
+  renderOcrPreview,
+  runOcrConvert,
+  setOcrHooks,
+} from './modules/ocrImport';
+import {
+  applyLegacyMapAndDownloadTex,
+  applyLegacyMapToBank,
+  clearLegacyMap,
+  exportLegacyMapJson,
+  extractLegacyIdsFromBank,
+  handleLegacyMapFile,
+  handleLegacyTexUpload,
+  loadSavedLegacyMap,
+  parseLegacyMapText,
+  removeLegacyMapRow,
+  renderLegacyMapTable,
+  setId6MigrateHook,
+  updateLegacyMapRow,
+} from './modules/id6Migrate';
 
 // ===== Wire cross-module hooks cleanly (no circular imports) =====
 registerOnStateSaved(scheduleDriveAutoSync);
@@ -157,6 +200,12 @@ setEditorReader(getEditorSnapshot);
 setBankEditorBridge(insertRawTexIntoEditor);
 setSimilarEditorBridge(insertRawTexIntoEditor);
 setAutoToanMathEditorBridge((files) => uploadProjectFiles(files, false));
+setTikzInsertHandler(insertEditorSnippet);
+setOcrHooks({
+  onInsertEditor: insertRawTexIntoEditor,
+  onBankUpdated: renderBank,
+});
+setId6MigrateHook(renderBank);
 setTemplateAppliedHook(() => {
   resetEditorCache();
   renderProjectFileList();
@@ -165,6 +214,7 @@ setTemplateAppliedHook(() => {
 setUiHooks({
   onRenderBank: renderBank,
   onRenderStaging: renderStaging,
+  onRenderMigrate: () => void renderLegacyMapTable(),
   onRenderMatrix: renderMatrix,
   onRenderTemplates: renderTemplates,
   onEnterEditor: () => {
@@ -279,10 +329,15 @@ Object.assign(window, {
   exportGeneratedExams,
   exportAnswerKeyCsv,
   exportAnswerKeyLatex,
+  exportAnswerKeyXlsx,
+  exportBubbleSheetTex,
+  exportExamsBundleZip,
   compilePdfOnline,
 
-  // CodeMirror 6 Editor & Project ZIP
+  // CodeMirror 6 Editor, Linter & Project ZIP
   compileEditorLatex,
+  runEditorLint,
+  closeEditorLint,
   onTexCompilerChange,
   onTexBackendChange,
   jumpToFileAndLine,
@@ -306,6 +361,38 @@ Object.assign(window, {
   adjustLiveZoom,
   toggleLiveSolutions,
   jumpEditorToLine,
+  renderTikzByHash,
+  renderAllVisibleTikz,
+
+  // TikZ Snippet Gallery
+  openTikzModal,
+  closeTikzModal,
+  filterTikzCategory,
+  renderTikzGallery,
+  insertTikzSnippetById,
+  copyTikzSnippetById,
+
+  // Image/PDF -> LaTeX OCR
+  openOcrModal,
+  closeOcrModal,
+  handleOcrFile,
+  runOcrConvert,
+  renderOcrPreview,
+  insertOcrToEditor,
+  importOcrToBank,
+  copyOcrOutput,
+
+  // Legacy ID6 -> New ID6 Migration
+  parseLegacyMapText,
+  handleLegacyMapFile,
+  handleLegacyTexUpload,
+  extractLegacyIdsFromBank,
+  updateLegacyMapRow,
+  removeLegacyMapRow,
+  exportLegacyMapJson,
+  clearLegacyMap,
+  applyLegacyMapToBank,
+  applyLegacyMapAndDownloadTex,
 
   // Google Drive
   signInGoogleDrive,
@@ -350,6 +437,8 @@ async function bootstrap(): Promise<void> {
   initResizers();
   initEditorShortcuts();
   initAutoToanMathPanel();
+  initOcrPasteListener();
+  loadSavedLegacyMap();
 
   await loadAllState();
 

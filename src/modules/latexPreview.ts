@@ -1,7 +1,70 @@
 import renderMathInElement from 'katex/dist/contrib/auto-render.mjs';
 import { escapeHtml } from '../utils';
+import { getCachedTikzSvg, hashTikzCode, renderTikzSvgViaBridge } from './latexCompiler';
 
 export let liveFontSize = 15;
+
+const tikzRegistry = new Map<string, string>();
+
+function buildTikzPlaceholderHtml(rawTikz: string, extraCls = '', syncAttrs = ''): string {
+  const hash = hashTikzCode(rawTikz);
+  tikzRegistry.set(hash, rawTikz);
+  const cached = getCachedTikzSvg(hash);
+  if (cached) {
+    return `<div class="live-tikz-svg-wrap ${extraCls}" data-tikz-hash="${hash}" ${syncAttrs}><img src="${cached}" alt="Hình TikZ" class="max-w-full h-auto mx-auto block" /></div>`;
+  }
+  return `<div class="live-tikz-box ${extraCls}" data-tikz-hash="${hash}" ${syncAttrs}><span>📐 <b>Hình vẽ TikZ / Bảng biến thiên</b> — Bấm <b>F5</b> (PDF) hoặc</span> <button type="button" onclick="event.stopPropagation(); renderTikzByHash('${hash}', event)" class="ml-1 px-2 py-0.5 rounded bg-indigo-600 hover:bg-indigo-700 text-white text-[10.5px] font-semibold">Dựng SVG (Bridge)</button></div>`;
+}
+
+export async function renderTikzByHash(hash: string, ev?: Event): Promise<void> {
+  ev?.stopPropagation();
+  const code = tikzRegistry.get(hash);
+  if (!code) return;
+  const targets = Array.from(document.querySelectorAll<HTMLElement>(`[data-tikz-hash="${hash}"]`));
+  targets.forEach((el) => {
+    const btn = el.querySelector('button');
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = 'Đang dựng...';
+    }
+  });
+  try {
+    const { dataUri } = await renderTikzSvgViaBridge(code);
+    targets.forEach((el) => {
+      el.className = 'live-tikz-svg-wrap';
+      el.innerHTML = `<img src="${dataUri}" alt="Hình TikZ" class="max-w-full h-auto mx-auto block" />`;
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    targets.forEach((el) => {
+      const btn = el.querySelector('button');
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = 'Thử lại (Bridge)';
+      }
+      let errNode = el.querySelector('.tikz-inline-err') as HTMLElement | null;
+      if (!errNode) {
+        errNode = document.createElement('div');
+        errNode.className = 'tikz-inline-err text-[10.5px] text-rose-600 mt-1';
+        el.appendChild(errNode);
+      }
+      errNode.textContent =
+        /Failed to fetch|NetworkError|aborted/i.test(msg)
+          ? 'Chưa bật Local TeX Bridge (bấm nút Bridge trên thanh công cụ để tải local_tex_bridge.py v1.1).'
+          : `Lỗi dựng SVG: ${msg}`;
+    });
+  }
+}
+
+export async function renderAllVisibleTikz(): Promise<void> {
+  const paper = document.getElementById('editor-live-paper');
+  if (!paper) return;
+  const boxes = Array.from(paper.querySelectorAll<HTMLElement>('.live-tikz-box[data-tikz-hash]'));
+  for (const box of boxes) {
+    const h = box.getAttribute('data-tikz-hash');
+    if (h) await renderTikzByHash(h);
+  }
+}
 
 const KATEX_DELIMITERS = [
   { left: '$$', right: '$$', display: true },
@@ -251,9 +314,9 @@ export function formatInlineLatex(raw: string): string {
     return key;
   };
 
-  // TikZ placeholder
-  s = s.replace(/\\begin\{tikzpicture\}(?:\[[^\]]*\])?[\s\S]*?\\end\{tikzpicture\}/g, () =>
-    stash('<div class="live-tikz-box">📐 <b>Hình vẽ TikZ / Bảng biến thiên</b> — Bấm <b>F5</b> để xem chuẩn PDF</div>')
+  // TikZ placeholder (supports cached inline SVG via Local TeX Bridge)
+  s = s.replace(/\\begin\{tikzpicture\}(?:\[[^\]]*\])?[\s\S]*?\\end\{tikzpicture\}/g, (match) =>
+    stash(buildTikzPlaceholderHtml(match))
   );
 
   // Nested \begin{center}...\end{center} inside questions/solutions
@@ -472,7 +535,7 @@ export function latexToLiveHtml(raw: string, includeHeader = true, startNum = 0)
       );
     } else {
       outParts.push(
-        `<div class="live-tikz-box ${includeHeader ? 'sync-block' : ''}" ${syncClick}>📐 <b>Hình vẽ TikZ / Bảng biến thiên</b> — Bấm <b>F5</b> để xem chuẩn PDF</div>`
+        buildTikzPlaceholderHtml(m[0], includeHeader ? 'sync-block' : '', syncClick)
       );
     }
 

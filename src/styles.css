@@ -952,4 +952,15 @@ button:not(:disabled) { cursor: pointer; }
   line-height: 1.35;
 }
 
+/* Inline SVG rendered via Local TeX Bridge */
+.live-tikz-svg-wrap {
+  margin: 10px auto;
+  padding: 8px;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  text-align: center;
+  overflow-x: auto;
+}
+
 
