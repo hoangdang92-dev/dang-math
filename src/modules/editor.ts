@@ -523,6 +523,68 @@ export function toggleProjectFolder(folderPath: string): void {
   renderProjectFileList();
 }
 
+function collectAllFolderPaths(): string[] {
+  const set = new Set<string>();
+  for (const f of state.projectFiles) {
+    const parts = f.path.split('/').filter(Boolean);
+    for (let i = 0; i < parts.length - 1; i++) {
+      set.add(parts.slice(0, i + 1).join('/'));
+    }
+  }
+  return Array.from(set);
+}
+
+export function expandAllProjectFolders(): void {
+  collapsedProjectFolders.clear();
+  renderProjectFileList();
+}
+
+export function collapseAllProjectFolders(): void {
+  collapsedProjectFolders.clear();
+  for (const fp of collectAllFolderPaths()) collapsedProjectFolders.add(fp);
+  renderProjectFileList();
+}
+
+export function clearProjectFileSearch(): void {
+  const inp = document.getElementById('project-file-search') as HTMLInputElement | null;
+  if (inp) {
+    inp.value = '';
+    inp.focus();
+  }
+  renderProjectFileList();
+}
+
+const IMAGE_EXT_RE = /\.(png|jpe?g|gif|webp|svg|bmp)$/i;
+
+function getFileIconHtml(f: ProjectFile, isTex: boolean): string {
+  if (f.isMain) {
+    return '<span class="text-amber-400 text-[11px] leading-none shrink-0" title="File biên dịch chính">★</span>';
+  }
+  if (IMAGE_EXT_RE.test(f.path)) {
+    return '<span class="text-[11px] leading-none shrink-0" title="File hình ảnh">🖼</span>';
+  }
+  if (/\.pdf$/i.test(f.path)) {
+    return '<span class="text-[10px] leading-none shrink-0 px-0.5 rounded bg-rose-100 text-rose-700 font-bold" title="File PDF">P</span>';
+  }
+  if (/\.(sty|cls|def|clo|cfg)$/i.test(f.path)) {
+    return '<span class="text-[10px] leading-none shrink-0 px-0.5 rounded bg-amber-100 text-amber-800 font-bold" title="Gói định dạng">S</span>';
+  }
+  if (/\.bib$/i.test(f.path)) {
+    return '<span class="text-[10px] leading-none shrink-0 px-0.5 rounded bg-emerald-100 text-emerald-800 font-bold" title="Tài liệu tham khảo">B</span>';
+  }
+  if (f.isBinary) {
+    return '<span class="text-[11px] leading-none shrink-0 opacity-75">📎</span>';
+  }
+  if (isTex) {
+    return '<span class="tree-dot-tex" title="File .tex"></span>';
+  }
+  return '<span class="tree-dot-other"></span>';
+}
+
+function getFileInputRef(path: string): string {
+  return path.replace(/\.tex$/i, '');
+}
+
 interface TreeNode {
   name: string;
   path: string;
@@ -535,6 +597,11 @@ export function renderProjectFileList(): void {
   if (!el) return;
 
   const texOnly = !!(document.getElementById('chk-project-tex-only') as HTMLInputElement | null)?.checked;
+  const searchInp = document.getElementById('project-file-search') as HTMLInputElement | null;
+  const query = (searchInp?.value || '').trim().toLowerCase();
+  const clearBtn = document.getElementById('btn-clear-file-search');
+  if (clearBtn) clearBtn.classList.toggle('hidden', !query);
+
   const texCount = state.projectFiles.filter((f) => /\.tex$/i.test(f.path)).length;
   const cntEl = document.getElementById('project-file-count');
   if (cntEl) cntEl.textContent = `${texCount}/${state.projectFiles.length}`;
@@ -544,10 +611,16 @@ export function renderProjectFileList(): void {
     idx,
     isTex: /\.tex$/i.test(f.path),
   }));
-  const filtered = texOnly ? indexed.filter((x) => x.isTex) : indexed;
+  const filtered = indexed.filter((x) => {
+    if (texOnly && !x.isTex) return false;
+    if (query && !x.f.path.toLowerCase().includes(query)) return false;
+    return true;
+  });
 
   if (!filtered.length) {
-    el.innerHTML = '<div class="p-3 text-center text-[11px] text-slate-400">Không có file .tex nào.</div>';
+    el.innerHTML = query
+      ? `<div class="p-3 text-center text-[11px] text-slate-400">Không thấy file khớp "<b>${escapeHtml(query)}</b>".</div>`
+      : '<div class="p-3 text-center text-[11px] text-slate-400">Không có file .tex nào.</div>';
     return;
   }
 
@@ -574,12 +647,12 @@ export function renderProjectFileList(): void {
 
   const renderNode = (node: TreeNode, depth: number): string => {
     let out = '';
-    const pad = depth * 12 + 6;
+    const pad = depth * 11 + 5;
     const folderNames = Object.keys(node.folders).sort((a, b) => a.localeCompare(b));
 
     for (const fname of folderNames) {
       const sub = node.folders[fname];
-      const isCollapsed = collapsedProjectFolders.has(sub.path);
+      const isCollapsed = !query && collapsedProjectFolders.has(sub.path);
       const totalInSub = countNodeFiles(sub);
       const chevron = isCollapsed
         ? '<svg class="w-3 h-3 shrink-0 opacity-60" viewBox="0 0 16 16" fill="currentColor"><path d="M6 4l4 4-4 4V4z"/></svg>'
@@ -589,13 +662,17 @@ export function renderProjectFileList(): void {
         : '<svg class="w-3.5 h-3.5 shrink-0 text-amber-400" viewBox="0 0 20 20" fill="currentColor"><path d="M2 6a2 2 0 012-2h4l2 2h6a2 2 0 012 2v1H3.5L2 14V6z"/><path d="M2.5 10h15l-1.3 5.2A1.5 1.5 0 0114.75 16H4a1.5 1.5 0 01-1.5-1.5V10z"/></svg>';
 
       out += `
-        <div onclick="toggleProjectFolder('${escapeJsAttr(sub.path)}')" style="padding-left:${pad}px" class="tree-folder-row" title="${escapeAttr(sub.path)}">
-          <span class="flex items-center gap-1.5 min-w-0">
+        <div onclick="toggleProjectFolder('${escapeJsAttr(sub.path)}')" oncontextmenu="openFolderContextMenu(event, '${escapeJsAttr(sub.path)}')" style="padding-left:${pad}px" class="tree-folder-row group" title="${escapeAttr(sub.path)} (chuột phải để thao tác)">
+          <span class="flex items-center gap-1 min-w-0">
             ${chevron}
             ${folderSvg}
             <span class="truncate">${escapeHtml(sub.name)}</span>
           </span>
-          <span class="text-[10px] opacity-50 mono shrink-0">${totalInSub}</span>
+          <span class="flex items-center gap-0.5 shrink-0">
+            <button type="button" onclick="event.stopPropagation();createNewProjectFile('${escapeJsAttr(sub.path)}')" class="opacity-0 group-hover:opacity-100 text-[11px] font-bold text-indigo-600 hover:bg-indigo-100 rounded px-1 leading-tight" title="Tạo file mới trong thư mục ${escapeAttr(sub.path)}">+</button>
+            <button type="button" onclick="event.stopPropagation();openFolderContextMenu(event, '${escapeJsAttr(sub.path)}')" class="opacity-0 group-hover:opacity-100 text-[11px] text-slate-500 hover:bg-slate-200 rounded px-1 leading-tight" title="Thao tác thư mục">⋯</button>
+            <span class="text-[9.5px] opacity-50 mono group-hover:hidden">${totalInSub}</span>
+          </span>
         </div>`;
       if (!isCollapsed) {
         out += `<div class="tree-children" style="--guide-x:${pad + 5}px">${renderNode(sub, depth + 1)}</div>`;
@@ -613,24 +690,17 @@ export function renderProjectFileList(): void {
       const cls = ['tree-file-row group', isTex ? 'is-tex' : '', f.isMain ? 'is-main' : '', isActive ? 'is-active' : '']
         .filter(Boolean)
         .join(' ');
-
-      const iconHtml = f.isMain
-        ? '<span class="text-amber-400 text-[11px] leading-none shrink-0" title="File biên dịch chính">★</span>'
-        : f.isBinary
-          ? '<span class="text-[11px] leading-none shrink-0 opacity-75">🖼</span>'
-          : isTex
-            ? '<span class="tree-dot-tex" title="File .tex"></span>'
-            : '<span class="tree-dot-other"></span>';
+      const iconHtml = getFileIconHtml(f, isTex);
 
       out += `
-        <div onclick="selectProjectFile('${escapeJsAttr(f.path)}')" style="padding-left:${pad + 10}px" class="${cls}" title="${escapeAttr(f.path)}">
+        <div onclick="selectProjectFile('${escapeJsAttr(f.path)}')" oncontextmenu="openFileContextMenu(event, ${idx})" style="padding-left:${pad + 9}px" class="${cls}" title="${escapeAttr(f.path)} (chuột phải để đổi tên, nhân bản, chèn \\input)">
           <span class="flex items-center gap-1.5 min-w-0">
             ${iconHtml}
             <span class="truncate mono text-[11.5px]">${escapeHtml(baseName)}</span>
           </span>
-          <span class="flex items-center gap-1 shrink-0">
-            ${!f.isBinary && !f.isMain ? `<button onclick="event.stopPropagation();setMainFile('${escapeJsAttr(f.path)}')" class="opacity-0 group-hover:opacity-100 text-[10px] text-amber-500 hover:underline" title="Đặt làm file main">Main</button>` : ''}
-            ${state.projectFiles.length > 1 ? `<button onclick="event.stopPropagation();deleteProjectFile(${idx})" class="opacity-0 group-hover:opacity-100 text-[10px] text-rose-400 hover:underline px-0.5" title="Xóa file">✕</button>` : ''}
+          <span class="flex items-center gap-0.5 shrink-0">
+            ${!f.isBinary && !f.isMain && isTex ? `<button type="button" onclick="event.stopPropagation();insertInputRef('${escapeJsAttr(f.path)}')" class="opacity-0 group-hover:opacity-100 text-[10px] text-indigo-600 hover:bg-indigo-100 rounded px-1" title="Chèn \\input{${escapeAttr(getFileInputRef(f.path))}} tại con trỏ">↗</button>` : ''}
+            <button type="button" onclick="event.stopPropagation();openFileContextMenu(event, ${idx})" class="opacity-0 group-hover:opacity-100 text-[11px] text-slate-500 hover:bg-slate-200 rounded px-1 leading-tight" title="Thêm thao tác">⋯</button>
           </span>
         </div>`;
     }
@@ -640,11 +710,58 @@ export function renderProjectFileList(): void {
   el.innerHTML = renderNode(root, 0);
 }
 
+let previewedImagePath = '';
+
+export function closeProjectImageModal(): void {
+  document.getElementById('project-image-modal')?.classList.add('hidden');
+  previewedImagePath = '';
+}
+
+function getImageMime(path: string): string {
+  const lower = path.toLowerCase();
+  if (lower.endsWith('.png')) return 'image/png';
+  if (lower.endsWith('.svg')) return 'image/svg+xml';
+  if (lower.endsWith('.webp')) return 'image/webp';
+  if (lower.endsWith('.gif')) return 'image/gif';
+  if (lower.endsWith('.bmp')) return 'image/bmp';
+  return 'image/jpeg';
+}
+
+export function openProjectImagePreview(path: string): void {
+  const f = state.projectFiles.find((x) => x.path === path);
+  if (!f || !f.isBinary) return;
+  previewedImagePath = f.path;
+  const modal = document.getElementById('project-image-modal');
+  const title = document.getElementById('project-image-title');
+  const img = document.getElementById('project-image-img') as HTMLImageElement | null;
+  const snippet = document.getElementById('project-image-snippet');
+  if (title) title.textContent = f.path;
+  if (img) img.src = `data:${getImageMime(f.path)};base64,${f.content}`;
+  if (snippet) snippet.textContent = `\\includegraphics[width=0.7\\linewidth]{${f.path}}`;
+  modal?.classList.remove('hidden');
+}
+
+export function insertPreviewedImageTex(): void {
+  if (!previewedImagePath) return;
+  insertEditorSnippet(`\\begin{center}\n\t\\includegraphics[width=0.7\\linewidth]{${previewedImagePath}}\n\\end{center}\n`);
+  closeProjectImageModal();
+  showCompactStatus(`✓ Đã chèn \\includegraphics{${previewedImagePath}}`);
+}
+
+export function downloadPreviewedImage(): void {
+  if (!previewedImagePath) return;
+  downloadProjectFileByPath(previewedImagePath);
+}
+
 export function selectProjectFile(path: string): void {
   const f = state.projectFiles.find((x) => x.path === path);
   if (!f) return;
   if (f.isBinary) {
-    alert(`"${f.path}" là file ảnh/nhị phân — sẽ được tự động gửi kèm khi biên dịch PDF.`);
+    if (IMAGE_EXT_RE.test(f.path)) {
+      openProjectImagePreview(f.path);
+    } else {
+      showCompactStatus(`"${f.path}" là file nhị phân — tự động gửi kèm khi biên dịch PDF`);
+    }
     return;
   }
   // Cache current EditorState (preserving Undo/Redo stack per open file!)
@@ -664,6 +781,259 @@ export function setMainFile(path: string): void {
   });
   saveProjectState(true);
   renderProjectFileList();
+  showCompactStatus(`★ Đã đặt "${path}" làm file biên dịch chính`);
+}
+
+export function insertInputRef(path: string): void {
+  const f = state.projectFiles.find((x) => x.path === path);
+  if (!f) return;
+  if (IMAGE_EXT_RE.test(f.path)) {
+    insertEditorSnippet(`\\includegraphics[width=0.7\\linewidth]{${f.path}}`);
+    showCompactStatus(`✓ Đã chèn \\includegraphics{${f.path}}`);
+    return;
+  }
+  const ref = getFileInputRef(f.path);
+  insertEditorSnippet(`\\input{${ref}}`);
+  showCompactStatus(`✓ Đã chèn \\input{${ref}}`);
+}
+
+export function downloadProjectFileByPath(path: string): void {
+  const f = state.projectFiles.find((x) => x.path === path);
+  if (!f) return;
+  if (!f.isBinary) {
+    downloadTex(f.path.split('/').pop() || f.path, f.content);
+    showCompactStatus(`✓ Đã tải ${f.path}`);
+    return;
+  }
+  const binStr = atob(f.content);
+  const bytes = new Uint8Array(binStr.length);
+  for (let i = 0; i < binStr.length; i++) bytes[i] = binStr.charCodeAt(i);
+  const blob = new Blob([bytes], { type: IMAGE_EXT_RE.test(f.path) ? getImageMime(f.path) : 'application/octet-stream' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = f.path.split('/').pop() || f.path;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+  showCompactStatus(`✓ Đã tải ${a.download}`);
+}
+
+export function renameProjectFile(idx: number): void {
+  const target = state.projectFiles[idx];
+  if (!target) return;
+  const oldPath = target.path;
+  const raw = prompt(`Đổi tên / di chuyển file "${oldPath}" (có thể nhập cả thư mục, VD: chuong1/bai2.tex):`, oldPath);
+  if (!raw || !raw.trim()) return;
+  const nextPath = normalizeRelPath(raw);
+  if (!nextPath || nextPath === oldPath) return;
+  if (state.projectFiles.some((f, i) => i !== idx && f.path === nextPath)) {
+    alert(`Đã tồn tại file "${nextPath}" trong dự án!`);
+    return;
+  }
+
+  // Migrate cached EditorState
+  const cached = docStateCache.get(oldPath);
+  if (cached) {
+    docStateCache.delete(oldPath);
+    docStateCache.set(nextPath, cached);
+  }
+  target.path = nextPath;
+  state.openTabs = state.openTabs.map((p) => (p === oldPath ? nextPath : p));
+  if (state.activeFilePath === oldPath) state.activeFilePath = nextPath;
+
+  // Update \input{oldRef} references if user confirms
+  const oldRef = getFileInputRef(oldPath);
+  const nextRef = getFileInputRef(nextPath);
+  if (!target.isBinary && oldRef !== nextRef) {
+    const escapedOld = oldRef.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const refRe = new RegExp(`(\\\\(?:input|include|subfile)\\s*\\{\\s*)${escapedOld}(\\.tex)?(\\s*\\})`, 'g');
+    let refMatches = 0;
+    for (const f of state.projectFiles) {
+      if (f.isBinary) continue;
+      const m = f.content.match(refRe);
+      if (m) refMatches += m.length;
+    }
+    if (refMatches > 0 && confirm(`Phát hiện ${refMatches} chỗ gọi \\input{${oldRef}}. Tự động cập nhật thành \\input{${nextRef}}?`)) {
+      for (const f of state.projectFiles) {
+        if (f.isBinary) continue;
+        const updated = f.content.replace(refRe, `$1${nextRef}$2$3`);
+        if (updated !== f.content) {
+          f.content = updated;
+          docStateCache.delete(f.path);
+        }
+      }
+    }
+  }
+
+  saveProjectState(true);
+  renderProjectFileList();
+  loadActiveFileIntoEditor();
+  showCompactStatus(`✓ Đã đổi tên: ${oldPath} → ${nextPath}`);
+}
+
+export function duplicateProjectFile(idx: number): void {
+  const src = state.projectFiles[idx];
+  if (!src) return;
+  const dotIdx = src.path.lastIndexOf('.');
+  const slashIdx = src.path.lastIndexOf('/');
+  const hasExt = dotIdx > slashIdx;
+  const stem = hasExt ? src.path.slice(0, dotIdx) : src.path;
+  const ext = hasExt ? src.path.slice(dotIdx) : '';
+  let candidate = `${stem}_copy${ext}`;
+  let n = 2;
+  while (state.projectFiles.some((f) => f.path === candidate)) {
+    candidate = `${stem}_copy${n}${ext}`;
+    n++;
+  }
+  state.projectFiles.push({
+    path: candidate,
+    content: src.content,
+    isMain: false,
+    isBinary: src.isBinary,
+  });
+  if (!src.isBinary) {
+    state.activeFilePath = candidate;
+    if (!state.openTabs.includes(candidate)) state.openTabs.push(candidate);
+  }
+  saveProjectState(true);
+  renderProjectFileList();
+  loadActiveFileIntoEditor();
+  showCompactStatus(`✓ Đã nhân bản thành ${candidate}`);
+}
+
+export function deleteProjectFolder(folderPath: string): void {
+  const prefix = folderPath.endsWith('/') ? folderPath : folderPath + '/';
+  const targets = state.projectFiles.filter((f) => f.path.startsWith(prefix));
+  if (!targets.length) return;
+  if (!confirm(`Xóa thư mục "${folderPath}" và toàn bộ ${targets.length} file bên trong?`)) return;
+  for (const t of targets) {
+    docStateCache.delete(t.path);
+    state.openTabs = state.openTabs.filter((p) => p !== t.path);
+  }
+  state.projectFiles = state.projectFiles.filter((f) => !f.path.startsWith(prefix));
+  if (!state.projectFiles.some((f) => f.isMain) && state.projectFiles.length) {
+    const firstText = state.projectFiles.find((f) => !f.isBinary);
+    if (firstText) firstText.isMain = true;
+  }
+  if (!state.projectFiles.some((f) => f.path === state.activeFilePath)) {
+    const nextText = state.projectFiles.find((f) => !f.isBinary);
+    state.activeFilePath = nextText ? nextText.path : '';
+  }
+  collapsedProjectFolders.delete(folderPath);
+  saveProjectState(true);
+  renderProjectFileList();
+  loadActiveFileIntoEditor();
+  showCompactStatus(`✓ Đã xóa thư mục "${folderPath}" (${targets.length} file)`);
+}
+
+export function resetProjectToNew(): void {
+  if (!confirm('Xóa toàn bộ file hiện tại để bắt đầu dự án mới với main.tex mẫu? (Nên bấm Tải ZIP sao lưu trước nếu cần.)')) return;
+  docStateCache.clear();
+  collapsedProjectFolders.clear();
+  state.projectFiles = [{ path: 'main.tex', content: DEFAULT_EDITOR_TEMPLATE, isMain: true, isBinary: false }];
+  state.activeFilePath = 'main.tex';
+  state.openTabs = ['main.tex'];
+  saveProjectState(true);
+  renderProjectFileList();
+  loadActiveFileIntoEditor();
+  showCompactStatus('✓ Đã tạo dự án mới (main.tex)');
+}
+
+export function closeFileContextMenu(): void {
+  document.getElementById('file-context-menu')?.classList.add('hidden');
+}
+
+function positionContextMenu(menu: HTMLElement, ev: MouseEvent): void {
+  menu.classList.remove('hidden');
+  menu.style.left = `${ev.clientX}px`;
+  menu.style.top = `${ev.clientY}px`;
+  const rect = menu.getBoundingClientRect();
+  const maxX = window.innerWidth - rect.width - 8;
+  const maxY = window.innerHeight - rect.height - 8;
+  if (ev.clientX > maxX) menu.style.left = `${Math.max(8, maxX)}px`;
+  if (ev.clientY > maxY) menu.style.top = `${Math.max(8, maxY)}px`;
+}
+
+export function openFileContextMenu(ev: MouseEvent, idx: number): void {
+  ev.preventDefault();
+  ev.stopPropagation();
+  const f = state.projectFiles[idx];
+  const menu = document.getElementById('file-context-menu');
+  if (!f || !menu) return;
+  const isTex = /\.tex$/i.test(f.path);
+  const canInsert = isTex || IMAGE_EXT_RE.test(f.path);
+  menu.innerHTML = `
+    <div class="px-2.5 py-1 text-[10px] font-bold text-slate-400 border-b border-slate-100 truncate mono">${escapeHtml(f.path)}</div>
+    ${canInsert ? `<button type="button" onclick="closeFileContextMenu();insertInputRef('${escapeJsAttr(f.path)}')" class="ctx-menu-item">↗ Chèn ${IMAGE_EXT_RE.test(f.path) ? '\\includegraphics' : '\\input{...}'}</button>` : ''}
+    ${!f.isBinary && !f.isMain ? `<button type="button" onclick="closeFileContextMenu();setMainFile('${escapeJsAttr(f.path)}')" class="ctx-menu-item">★ Đặt làm file Main</button>` : ''}
+    <button type="button" onclick="closeFileContextMenu();renameProjectFile(${idx})" class="ctx-menu-item">✏ Đổi tên / Di chuyển</button>
+    <button type="button" onclick="closeFileContextMenu();duplicateProjectFile(${idx})" class="ctx-menu-item">📄 Tạo bản sao</button>
+    <button type="button" onclick="closeFileContextMenu();downloadProjectFileByPath('${escapeJsAttr(f.path)}')" class="ctx-menu-item">⬇ Tải file này về</button>
+    ${state.projectFiles.length > 1 ? `<div class="border-t border-slate-100 my-0.5"></div><button type="button" onclick="closeFileContextMenu();deleteProjectFile(${idx})" class="ctx-menu-item text-rose-600 hover:bg-rose-50">🗑 Xóa file</button>` : ''}
+  `;
+  positionContextMenu(menu, ev);
+}
+
+export function openFolderContextMenu(ev: MouseEvent, folderPath: string): void {
+  ev.preventDefault();
+  ev.stopPropagation();
+  const menu = document.getElementById('file-context-menu');
+  if (!menu) return;
+  const isCollapsed = collapsedProjectFolders.has(folderPath);
+  menu.innerHTML = `
+    <div class="px-2.5 py-1 text-[10px] font-bold text-slate-400 border-b border-slate-100 truncate mono">📁 ${escapeHtml(folderPath)}</div>
+    <button type="button" onclick="closeFileContextMenu();createNewProjectFile('${escapeJsAttr(folderPath)}')" class="ctx-menu-item">＋ Tạo file trong thư mục</button>
+    <button type="button" onclick="closeFileContextMenu();toggleProjectFolder('${escapeJsAttr(folderPath)}')" class="ctx-menu-item">${isCollapsed ? '📂 Mở rộng' : '📁 Thu gọn'}</button>
+    <div class="border-t border-slate-100 my-0.5"></div>
+    <button type="button" onclick="closeFileContextMenu();deleteProjectFolder('${escapeJsAttr(folderPath)}')" class="ctx-menu-item text-rose-600 hover:bg-rose-50">🗑 Xóa cả thư mục</button>
+  `;
+  positionContextMenu(menu, ev);
+}
+
+export function initFilePaneEnhancements(): void {
+  const pane = document.getElementById('pane-files');
+  const overlay = document.getElementById('pane-files-drop-overlay');
+  if (pane && !pane.dataset.dndReady) {
+    pane.dataset.dndReady = '1';
+    let dragDepth = 0;
+    pane.addEventListener('dragenter', (e) => {
+      if (!e.dataTransfer?.types?.includes('Files')) return;
+      e.preventDefault();
+      dragDepth++;
+      overlay?.classList.remove('hidden');
+    });
+    pane.addEventListener('dragover', (e) => {
+      if (!e.dataTransfer?.types?.includes('Files')) return;
+      e.preventDefault();
+    });
+    pane.addEventListener('dragleave', () => {
+      dragDepth = Math.max(0, dragDepth - 1);
+      if (dragDepth === 0) overlay?.classList.add('hidden');
+    });
+    pane.addEventListener('drop', (e) => {
+      e.preventDefault();
+      dragDepth = 0;
+      overlay?.classList.add('hidden');
+      if (e.dataTransfer?.files?.length) {
+        void uploadProjectFiles(e.dataTransfer.files, false);
+      }
+    });
+  }
+
+  document.addEventListener('click', (e) => {
+    const menu = document.getElementById('file-context-menu');
+    if (menu && !menu.classList.contains('hidden') && !menu.contains(e.target as Node)) {
+      closeFileContextMenu();
+    }
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      closeFileContextMenu();
+      closeProjectImageModal();
+    }
+  });
 }
 
 export function deleteProjectFile(idx: number): void {
@@ -685,10 +1055,12 @@ export function deleteProjectFile(idx: number): void {
   loadActiveFileIntoEditor();
 }
 
-export function createNewProjectFile(): void {
-  const name = prompt('Nhập tên file nguồn mới (VD: cau_hoi_1.tex hoặc khaibao.sty):', 'data1.tex');
+export function createNewProjectFile(folderPrefix = ''): void {
+  const defaultName = folderPrefix ? `${folderPrefix.replace(/\/+$/, '')}/bai_moi.tex` : 'data1.tex';
+  const name = prompt('Nhập tên file nguồn mới (VD: cau_hoi_1.tex hoặc chuong1/bai1.tex):', defaultName);
   if (!name || !name.trim()) return;
-  const cleanName = name.trim();
+  const cleanName = normalizeRelPath(name);
+  if (!cleanName) return;
   if (state.projectFiles.some((f) => f.path === cleanName)) {
     alert('File này đã tồn tại trong dự án!');
     return;
