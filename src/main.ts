@@ -139,12 +139,24 @@ import {
   setTemplateAppliedHook,
   useActiveTemplate,
 } from './modules/templates';
+import {
+  addTrendId6ToMatrix,
+  initAutoToanMathPanel,
+  loadAutoToanMathExamsOnly,
+  loadAutoToanMathStats,
+  openAutoToanMathExamInEditor,
+  saveAutoToanMathRepo,
+  setAutoToanMathEditorBridge,
+  syncFromAutoToanMath,
+  toggleAutoToanMathExams,
+} from './modules/autoToanMath';
 
 // ===== Wire cross-module hooks cleanly (no circular imports) =====
 registerOnStateSaved(scheduleDriveAutoSync);
 setEditorReader(getEditorSnapshot);
 setBankEditorBridge(insertRawTexIntoEditor);
 setSimilarEditorBridge(insertRawTexIntoEditor);
+setAutoToanMathEditorBridge((files) => uploadProjectFiles(files, false));
 setTemplateAppliedHook(() => {
   resetEditorCache();
   renderProjectFileList();
@@ -321,6 +333,15 @@ Object.assign(window, {
   copyActiveTemplate,
   useActiveTemplate,
   applyTemplateToEditor,
+
+  // auto-toanmath Sync & Trends
+  saveAutoToanMathRepo,
+  syncFromAutoToanMath,
+  toggleAutoToanMathExams,
+  loadAutoToanMathExamsOnly,
+  openAutoToanMathExamInEditor,
+  loadAutoToanMathStats,
+  addTrendId6ToMatrix,
 });
 
 // ===== Bootstrap Application =====
@@ -328,6 +349,7 @@ async function bootstrap(): Promise<void> {
   initUiChrome();
   initResizers();
   initEditorShortcuts();
+  initAutoToanMathPanel();
 
   await loadAllState();
 
