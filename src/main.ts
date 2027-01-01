@@ -33,6 +33,7 @@ import {
   dismissDuplicateFlag,
   handleStagingFiles,
   moveBankToStaging,
+  readDroppedFilesRecursive,
   removeStagingDuplicates,
   removeStagingItem,
   renderStaging,
@@ -60,6 +61,8 @@ import {
   setActiveGroup,
   setBankEditorBridge,
   setBankPreviewMode,
+  showAllBankItems,
+  showMoreBankItems,
   toggleSelect,
 } from './modules/bank';
 import {
@@ -317,6 +320,8 @@ Object.assign(window, {
   sendPreviewedToStaging,
   deleteBankItem,
   toggleSelect,
+  showMoreBankItems,
+  showAllBankItems,
   exportAllGrouped,
   exportSelectedCart,
 
@@ -511,7 +516,11 @@ async function bootstrap(): Promise<void> {
       })
     );
     dz.addEventListener('drop', (e) => {
-      if (e.dataTransfer?.files) void handleFiles(e.dataTransfer.files);
+      e.preventDefault();
+      dz.classList.remove('border-indigo-500', 'bg-indigo-100/50');
+      void readDroppedFilesRecursive(e.dataTransfer).then((files) => {
+        if (files.length) void handleFiles(files);
+      });
     });
   }
 
@@ -525,7 +534,9 @@ async function bootstrap(): Promise<void> {
     aiDz.addEventListener('drop', (e) => {
       e.preventDefault();
       aiDz.classList.remove('border-amber-500');
-      if (e.dataTransfer?.files) void handleStagingFiles(e.dataTransfer.files);
+      void readDroppedFilesRecursive(e.dataTransfer).then((files) => {
+        if (files.length) void handleStagingFiles(files);
+      });
     });
   }
 
