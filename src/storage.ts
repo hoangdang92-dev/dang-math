@@ -16,6 +16,8 @@ export const STORAGE_KEYS = {
   apiKey: 'gemini_id6_api_key',
   model: 'gemini_id6_model',
   theme: 'id6_app_theme',
+  bankFolderHandle: 'dangmath_bank_folder_handle_v1',
+  bankFolderName: 'dangmath_bank_folder_name_v1',
 } as const;
 
 let dbPromise: Promise<IDBDatabase> | null = null;
