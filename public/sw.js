@@ -1,4 +1,4 @@
-const CACHE_NAME = 'dangmath-v42-20k-perf';
+const CACHE_NAME = 'dangmath-v43-filter-issues';
 const STATIC_ASSETS = ['./', './index.html', './manifest.json', './icon.svg', './ex_test.sty'];
 
 self.addEventListener('install', (event) => {
