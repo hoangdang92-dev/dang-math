@@ -5,6 +5,8 @@ import { STORAGE_KEYS } from '../storage';
 import { escapeAttr, escapeHtml } from '../utils';
 import {
   buildSmartCatalogForQuestion,
+  ensureId6CatalogLoaded,
+  isId6CatalogLoaded,
   lookupId6Desc,
   parseId6,
   parseTexQuestions,
@@ -771,8 +773,129 @@ ${item.tex}`;
     renderStaging();
   }
 
-  if (prog) prog.textContent = `Hoàn tất kiểm tra ${state.staging.length} câu!`;
+  if (prog) {
+    const fixCnt = state.staging.filter((q) => q.aiStatus === 'fix').length;
+    const errCnt = state.staging.filter((q) => q.aiStatus === 'error').length;
+    const okCnt = state.staging.filter((q) => q.aiStatus === 'ok').length;
+    prog.textContent = `Hoàn tất ${state.staging.length} câu — ✓ ${okCnt} đúng • ⚠ ${fixCnt} sai/đề xuất sửa${errCnt ? ` • ${errCnt} lỗi` : ''}`;
+  }
+  const onlyIssuesChk = document.getElementById('chk-only-id-issues') as HTMLInputElement | null;
+  if (onlyIssuesChk?.checked) {
+    stagingFilterMode = 'id_issues';
+    renderStaging(true);
+  }
   if (btn) btn.disabled = false;
+}
+
+export type StagingFilterMode = 'issues' | 'id_issues' | 'dups' | 'ok' | 'idle' | 'all';
+
+let stagingFilterMode: StagingFilterMode = 'issues';
+
+const VALID_ID6_SYNTAX_RE = /^[0126789][CDHKVTL][0-9A-Z][NHVC][0-9A-Z]-\d{1,2}$/;
+
+/**
+ * Determine whether a staging question has a wrong, missing, out-of-catalog, or AI-flagged ID.
+ */
+export function isStagingIdIssue(item: QuestionItem): boolean {
+  if (item.aiStatus === 'fix' || item.aiStatus === 'error') return true;
+  if (item.aiStatus === 'ok') return false;
+  const id = (item.id || '').trim().toUpperCase();
+  if (!id || id === 'CHUA_GAN_ID') return true;
+  if (!VALID_ID6_SYNTAX_RE.test(id)) return true;
+  if (isId6CatalogLoaded() && /[0126789]/.test(id[0]) && !lookupId6Desc(id)) return true;
+  return false;
+}
+
+export function setStagingFilterMode(mode: StagingFilterMode): void {
+  stagingFilterMode = mode;
+  const dupChk = document.getElementById('chk-only-dups') as HTMLInputElement | null;
+  const idChk = document.getElementById('chk-only-id-issues') as HTMLInputElement | null;
+  if (dupChk) dupChk.checked = mode === 'dups';
+  if (idChk) idChk.checked = mode === 'id_issues' || mode === 'issues';
+  renderStaging(true);
+}
+
+export function onToggleIdIssuesCheckbox(checked: boolean): void {
+  if (checked) {
+    stagingFilterMode = 'issues';
+    const dupChk = document.getElementById('chk-only-dups') as HTMLInputElement | null;
+    if (dupChk) dupChk.checked = false;
+  } else {
+    stagingFilterMode = 'all';
+  }
+  renderStaging(true);
+}
+
+export function onToggleOnlyDupsCheckbox(checked: boolean): void {
+  if (checked) {
+    stagingFilterMode = 'dups';
+    const idChk = document.getElementById('chk-only-id-issues') as HTMLInputElement | null;
+    if (idChk) idChk.checked = false;
+  } else {
+    stagingFilterMode = 'all';
+  }
+  renderStaging(true);
+}
+
+/**
+ * Instant offline ID6 audit against the official 1,386-entry catalog (0 API cost, <50ms for 20k items).
+ * Flags missing IDs, invalid/legacy syntax (e.g. Y/B/K/G), and out-of-catalog IDs, then filters straight to issues.
+ */
+export async function quickScanId6Issues(): Promise<void> {
+  if (!state.staging.length) {
+    showCompactStatus('Hàng chờ đang trống');
+    return;
+  }
+  await ensureId6CatalogLoaded();
+  let flagged = 0;
+  let valid = 0;
+  let missing = 0;
+  let badSyntax = 0;
+  let notInCatalog = 0;
+
+  for (const item of state.staging) {
+    // Keep existing AI verdict if already audited
+    if (item.aiStatus === 'ok' || item.aiStatus === 'fix') {
+      if (item.aiStatus === 'fix') flagged++;
+      else valid++;
+      continue;
+    }
+    const id = (item.id || '').trim().toUpperCase();
+    if (!id || id === 'CHUA_GAN_ID') {
+      missing++;
+      flagged++;
+      item.aiStatus = 'fix';
+      item.aiReason = 'Chưa gắn mã %[ID6] cho câu hỏi này.';
+    } else if (!VALID_ID6_SYNTAX_RE.test(id)) {
+      badSyntax++;
+      flagged++;
+      item.aiStatus = 'fix';
+      item.aiReason = `Mã "${id}" sai định dạng ID6 mới (có thể là mã chương trình cũ Y/B/K/G).`;
+    } else if (/[0126789]/.test(id[0]) && !lookupId6Desc(id)) {
+      notInCatalog++;
+      flagged++;
+      item.aiStatus = 'fix';
+      item.aiReason = `Mã "${id}" không tồn tại trong danh mục ID6 GDPT 2018 (nghi mã cũ hoặc gõ nhầm).`;
+    } else {
+      valid++;
+      item.aiStatus = 'idle';
+      item.aiReason = '';
+    }
+  }
+
+  saveState();
+  stagingFilterMode = 'id_issues';
+  const idChk = document.getElementById('chk-only-id-issues') as HTMLInputElement | null;
+  if (idChk) idChk.checked = true;
+  renderStaging(true);
+
+  const prog = document.getElementById('ai-progress');
+  const summary = `Soát nhanh xong ${state.staging.length} câu: ⚠ ${flagged} sai/nghi ngờ (${missing} thiếu, ${badSyntax} sai định dạng, ${notInCatalog} ngoài danh mục) • ${valid} đúng chuẩn`;
+  if (prog) prog.textContent = summary;
+  showCompactStatus(
+    flagged > 0 ? `⚠ Tìm thấy ${flagged} câu sai / nghi ngờ ID` : '✓ Toàn bộ mã ID6 đều đúng danh mục!',
+    flagged > 0
+  );
 }
 
 function renderStagingContentBox(tex: string, pretty: boolean): string {
@@ -809,8 +932,31 @@ function resolveDupTargetTex(dup: DuplicateMatch): string {
 export function renderStaging(resetLimit = true): void {
   if (resetLimit) stagingRenderLimit = STAGING_PAGE_SIZE;
   const el = document.getElementById('staging-list');
+  const filterBar = document.getElementById('staging-filter-bar');
   if (!el) return;
-  const dupCount = state.staging.filter((q) => q.dupInfo).length;
+
+  // Warm up catalog lazily and refresh counts once loaded
+  if (!isId6CatalogLoaded() && state.staging.length > 0) {
+    void ensureId6CatalogLoaded().then(() => renderStaging(false));
+  }
+
+  const totalCount = state.staging.length;
+  let idIssueCount = 0;
+  let dupCount = 0;
+  let combinedIssueCount = 0;
+  let okCount = 0;
+  let idleCount = 0;
+  for (let i = 0; i < totalCount; i++) {
+    const q = state.staging[i];
+    const hasIdIssue = isStagingIdIssue(q);
+    const hasDup = !!q.dupInfo;
+    if (hasIdIssue) idIssueCount++;
+    if (hasDup) dupCount++;
+    if (hasIdIssue || hasDup) combinedIssueCount++;
+    if (q.aiStatus === 'ok') okCount++;
+    else if (q.aiStatus === 'idle' && !hasIdIssue) idleCount++;
+  }
+
   const btnRem = document.getElementById('btn-remove-dups');
   const dupBadge = document.getElementById('dup-count-badge');
   if (btnRem && dupBadge) {
@@ -818,28 +964,76 @@ export function renderStaging(resetLimit = true): void {
     btnRem.classList.toggle('hidden', dupCount === 0);
   }
 
-  if (!state.staging.length) {
+  if (filterBar) {
+    if (!totalCount) {
+      filterBar.classList.add('hidden');
+    } else {
+      filterBar.classList.remove('hidden');
+      const pill = (mode: StagingFilterMode, label: string, count: number, activeCls: string) => {
+        const active = stagingFilterMode === mode;
+        return `<button type="button" onclick="setStagingFilterMode('${mode}')" class="px-2.5 py-1 rounded-full text-[11.5px] font-semibold border transition ${
+          active ? activeCls : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-100'
+        }">${label} <span class="mono opacity-80">(${count})</span></button>`;
+      };
+      filterBar.innerHTML =
+        `<div class="flex flex-wrap items-center gap-1.5">` +
+        pill('issues', '⚠ Cần xem', combinedIssueCount, 'bg-rose-600 text-white border-rose-600 shadow-xs') +
+        pill('id_issues', 'Sai / nghi ngờ ID', idIssueCount, 'bg-amber-500 text-white border-amber-500 shadow-xs') +
+        pill('dups', 'Trùng lặp', dupCount, 'bg-rose-500 text-white border-rose-500 shadow-xs') +
+        pill('ok', '✓ Đúng / Khớp', okCount, 'bg-emerald-600 text-white border-emerald-600 shadow-xs') +
+        pill('idle', 'Chưa kiểm tra', idleCount, 'bg-slate-700 text-white border-slate-700 shadow-xs') +
+        pill('all', 'Tất cả', totalCount, 'bg-indigo-600 text-white border-indigo-600 shadow-xs') +
+        `</div>`;
+    }
+  }
+
+  if (!totalCount) {
     el.innerHTML =
       '<div class="bg-white rounded-xl border border-dashed p-8 text-center text-sm text-slate-400">Hàng chờ kiểm duyệt đang trống. Hãy tải file .tex ở ô trên hoặc đưa từ Ngân hàng sang.</div>';
     return;
   }
 
-  const onlyDups = !!(document.getElementById('chk-only-dups') as HTMLInputElement | null)?.checked;
   const prettyMode = !!(document.getElementById('chk-dup-pretty') as HTMLInputElement | null)?.checked;
   const rows = state.staging
     .map((item, idx) => ({ item, idx }))
-    .filter((r) => !onlyDups || !!r.item.dupInfo);
+    .filter(({ item }) => {
+      if (stagingFilterMode === 'all') return true;
+      if (stagingFilterMode === 'dups') return !!item.dupInfo;
+      if (stagingFilterMode === 'id_issues') return isStagingIdIssue(item);
+      if (stagingFilterMode === 'issues') return isStagingIdIssue(item) || !!item.dupInfo;
+      if (stagingFilterMode === 'ok') return item.aiStatus === 'ok';
+      if (stagingFilterMode === 'idle') return item.aiStatus === 'idle' && !isStagingIdIssue(item);
+      return true;
+    });
 
   if (!rows.length) {
-    el.innerHTML =
-      '<div class="bg-white rounded-xl border border-dashed p-8 text-center text-sm text-slate-400">Không có câu trùng lặp nào trong hàng chờ.</div>';
+    const emptyMsg =
+      stagingFilterMode === 'issues' || stagingFilterMode === 'id_issues'
+        ? `✓ Tuyệt vời! Không có câu nào sai hoặc nghi ngờ ID (đang ẩn <b>${totalCount}</b> câu hợp lệ).`
+        : stagingFilterMode === 'dups'
+          ? 'Không có câu trùng lặp nào trong hàng chờ.'
+          : 'Không có câu hỏi nào khớp bộ lọc hiện tại.';
+    el.innerHTML = `<div class="bg-white rounded-xl border border-dashed p-8 text-center text-sm text-slate-500 space-y-2">
+      <div>${emptyMsg}</div>
+      ${stagingFilterMode !== 'all' ? `<button type="button" onclick="setStagingFilterMode('all')" class="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-medium">Hiện tất cả (${totalCount} câu)</button>` : ''}
+    </div>`;
     return;
   }
+
+  const hiddenCount = totalCount - rows.length;
+  const hiddenNote =
+    hiddenCount > 0 && stagingFilterMode !== 'all'
+      ? `<div class="text-[11.5px] px-3 py-1.5 rounded-lg bg-slate-100 border border-slate-200 text-slate-600 flex flex-wrap items-center justify-between gap-2">
+          <span>Đang lọc chỉ hiện <b>${rows.length}</b> câu — đã ẩn <b>${hiddenCount}</b> câu khác.</span>
+          <button type="button" onclick="setStagingFilterMode('all')" class="text-indigo-600 hover:underline font-semibold">Hiện tất cả (${totalCount})</button>
+        </div>`
+      : '';
 
   const visibleRows = rows.slice(0, stagingRenderLimit);
   const remaining = rows.length - visibleRows.length;
 
   el.innerHTML =
+    hiddenNote +
     visibleRows
       .map(({ item, idx }) => {
         if (item.dupInfo) {

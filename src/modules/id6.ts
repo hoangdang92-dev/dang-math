@@ -23,6 +23,10 @@ export async function ensureId6CatalogLoaded(): Promise<void> {
   return loadCatalogPromise;
 }
 
+export function isId6CatalogLoaded(): boolean {
+  return id6CatalogCache !== null;
+}
+
 export function detectType(tex: string): QuestionType {
   if (/\\choiceTF\b/.test(tex)) return 'TF';
   if (/\\shortans\b/.test(tex)) return 'TLN';
