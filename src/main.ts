@@ -212,6 +212,21 @@ import {
   setId6MigrateHook,
   updateLegacyMapRow,
 } from './modules/id6Migrate';
+import {
+  closeFolderScanPanel,
+  forgetSavedFolder,
+  handleFallbackScanInput,
+  importSelectedScannedFiles,
+  initFolderScanner,
+  openScannedFileInEditor,
+  pickAndScanFolder,
+  renderFolderScanList,
+  rescanSavedFolder,
+  selectAllScannedFiles,
+  setFolderScannerHooks,
+  stopFolderScan,
+  toggleScannedFile,
+} from './modules/folderScanner';
 
 // ===== Wire cross-module hooks cleanly (no circular imports) =====
 registerOnStateSaved(scheduleDriveAutoSync);
@@ -225,6 +240,15 @@ setOcrHooks({
   onBankUpdated: renderBank,
 });
 setId6MigrateHook(renderBank);
+setFolderScannerHooks({
+  onBankUpdated: renderBank,
+  onOpenInEditor: (projFile) => {
+    const f = new File([projFile.content], projFile.path.split('/').pop() || 'scan.tex', {
+      type: 'text/plain',
+    });
+    void uploadProjectFiles([f], false).then(() => switchTab('editor'));
+  },
+});
 setTemplateAppliedHook(() => {
   resetEditorCache();
   renderProjectFileList();
@@ -465,6 +489,19 @@ Object.assign(window, {
   openAutoToanMathExamInEditor,
   loadAutoToanMathStats,
   addTrendId6ToMatrix,
+
+  // Folder Scanner (.tex)
+  pickAndScanFolder,
+  rescanSavedFolder,
+  forgetSavedFolder,
+  stopFolderScan,
+  closeFolderScanPanel,
+  handleFallbackScanInput,
+  renderFolderScanList,
+  toggleScannedFile,
+  selectAllScannedFiles,
+  importSelectedScannedFiles,
+  openScannedFileInEditor,
 });
 
 // ===== Bootstrap Application =====
@@ -476,6 +513,7 @@ async function bootstrap(): Promise<void> {
   initAutoToanMathPanel();
   initOcrPasteListener();
   loadSavedLegacyMap();
+  void initFolderScanner();
 
   await loadAllState();
 

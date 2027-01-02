@@ -172,11 +172,19 @@
           <div id="drop-zone" class="border-2 border-dashed border-indigo-200 hover:border-indigo-400 bg-indigo-50/40 rounded-xl p-4 text-center transition cursor-pointer" onclick="const fi=document.getElementById('file-input'); if(fi){fi.value=''; fi.click();}">
             <input type="file" id="file-input" multiple accept=".tex,.txt,.zip" class="hidden" onchange="handleFiles(this.files)" />
             <input type="file" id="folder-input" webkitdirectory directory multiple class="hidden" onchange="handleFiles(this.files)" />
+            <input type="file" id="folder-scan-fallback-input" webkitdirectory directory multiple class="hidden" onchange="handleFallbackScanInput(this.files)" />
             <p class="text-sm font-medium text-indigo-800">Bấm chọn hoặc kéo thả file <span class="mono">.tex</span> / <span class="mono">.txt</span> / <span class="mono">.zip</span> / <b>cả thư mục</b> vào đây</p>
-            <p class="text-xs text-slate-500 mt-1">Hỗ trợ đọc cả file nén <span class="mono">.zip</span> và toàn bộ thư mục chứa nhiều đề (kể cả kéo-thả thư mục con) • Tự xử lý UTF-8 BOM &amp; CRLF</p>
-            <div class="mt-2.5 flex justify-center gap-2">
-              <button type="button" onclick="event.stopPropagation(); const fi=document.getElementById('file-input'); if(fi){fi.value=''; fi.click();}" class="px-3 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium">📄 Chọn file / .zip</button>
-              <button type="button" onclick="event.stopPropagation(); const fo=document.getElementById('folder-input'); if(fo){fo.value=''; fo.click();}" class="px-3 py-1 rounded-lg bg-white hover:bg-slate-100 text-indigo-700 border border-indigo-300 text-xs font-medium">📁 Chọn cả thư mục</button>
+            <p class="text-xs text-slate-500 mt-1">Chọn 1 thư mục để app <b>tự quét toàn bộ file .tex</b> (kể cả thư mục con), xem số câu từng file &amp; lọc trùng trước khi nạp</p>
+            <div class="mt-2.5 flex flex-wrap justify-center gap-2">
+              <button type="button" onclick="event.stopPropagation(); const fi=document.getElementById('file-input'); if(fi){fi.value=''; fi.click();}" class="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium">📄 Chọn file / .zip</button>
+              <button type="button" onclick="event.stopPropagation(); pickAndScanFolder();" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-sm" title="Chọn 1 thư mục trên máy — app tự quét toàn bộ file .tex và ghi nhớ thư mục cho lần sau">📁 Quét thư mục .tex</button>
+              <button type="button" onclick="event.stopPropagation(); const fo=document.getElementById('folder-input'); if(fo){fo.value=''; fo.click();}" class="px-2.5 py-1.5 rounded-lg bg-white hover:bg-slate-100 text-indigo-700 border border-indigo-200 text-xs font-medium" title="Nạp thẳng không qua danh sách chọn">Nạp nhanh cả thư mục</button>
+            </div>
+            <!-- Saved Folder Quick Re-scan Chip -->
+            <div id="saved-folder-chip" class="hidden mt-2.5 inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px]" onclick="event.stopPropagation()">
+              <span>📂 Thư mục đã lưu: <b id="saved-folder-name" class="mono"></b></span>
+              <button type="button" onclick="rescanSavedFolder()" class="px-2 py-0.5 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-[10.5px]">↻ Quét lại</button>
+              <button type="button" onclick="forgetSavedFolder()" class="text-slate-400 hover:text-rose-600 font-bold" title="Bỏ nhớ thư mục">×</button>
             </div>
           </div>
         </div>
@@ -190,6 +198,45 @@
             <button onclick="clearBank()" class="px-3 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-medium py-2 rounded-lg">Xóa hết</button>
           </div>
         </div>
+      </div>
+
+      <!-- Interactive Folder Scanner Results Panel -->
+      <div id="folder-scan-panel" class="hidden bg-white rounded-xl border border-emerald-200 p-4 shadow-sm space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2">
+          <div class="min-w-0">
+            <h3 class="font-bold text-sm text-emerald-900 flex items-center gap-1.5">
+              <span>📂 Kết quả quét thư mục:</span>
+              <span id="folder-scan-title" class="mono text-emerald-700 truncate"></span>
+            </h3>
+            <p id="folder-scan-progress" class="text-[11px] text-slate-500 mt-0.5"></p>
+          </div>
+          <div class="flex flex-wrap items-center gap-1.5 text-xs">
+            <button type="button" id="btn-stop-folder-scan" onclick="stopFolderScan()" class="hidden px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-semibold">⏹ Dừng</button>
+            <button type="button" onclick="rescanSavedFolder()" class="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 font-medium">↻ Quét lại</button>
+            <button type="button" onclick="pickAndScanFolder()" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium">Đổi thư mục</button>
+            <button type="button" onclick="closeFolderScanPanel()" class="px-2 py-1 rounded-lg text-slate-400 hover:text-slate-700 font-bold">✕</button>
+          </div>
+        </div>
+        <div class="flex flex-wrap items-center gap-2 text-xs">
+          <input type="text" id="folder-scan-search" oninput="renderFolderScanList()" placeholder="Lọc theo tên file / thư mục con..." class="flex-1 min-w-[180px] border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs" />
+          <button type="button" onclick="selectAllScannedFiles('new')" class="px-2.5 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 font-medium">Chỉ file mới</button>
+          <button type="button" onclick="selectAllScannedFiles('all')" class="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium">Chọn tất cả</button>
+          <button type="button" onclick="selectAllScannedFiles('none')" class="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium">Bỏ chọn</button>
+          <label class="flex items-center gap-1 cursor-pointer select-none px-2 py-1 rounded-lg bg-slate-50 border border-slate-200">
+            <input type="checkbox" id="chk-scan-skip-dup" onchange="renderFolderScanList()" checked class="rounded text-indigo-600" />
+            <span>Bỏ qua câu đã có</span>
+          </label>
+          <label class="flex items-center gap-1 cursor-pointer select-none px-2 py-1 rounded-lg bg-amber-50 border border-amber-200 text-amber-800">
+            <input type="checkbox" id="chk-scan-route-ai" class="rounded text-indigo-600" />
+            <span>Qua Kiểm duyệt AI</span>
+          </label>
+          <label class="flex items-center gap-1 cursor-pointer select-none px-2 py-1 rounded-lg bg-slate-50 border border-slate-200" title="Khi quét lại có quét kèm file .txt">
+            <input type="checkbox" id="chk-scan-txt" class="rounded text-indigo-600" />
+            <span>Gồm .txt</span>
+          </label>
+          <button type="button" id="btn-folder-scan-import" onclick="importSelectedScannedFiles()" disabled class="px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-semibold ml-auto">📥 Nạp 0 file (0 câu)</button>
+        </div>
+        <div id="folder-scan-list" class="max-h-80 overflow-y-auto border border-slate-200 rounded-xl bg-white"></div>
       </div>
 
       <!-- Sync from auto-toanmath -->

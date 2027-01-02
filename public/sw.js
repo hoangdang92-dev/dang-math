@@ -1,4 +1,4 @@
-const CACHE_NAME = 'dangmath-v40-folder-fix';
+const CACHE_NAME = 'dangmath-v41-scanner';
 const STATIC_ASSETS = ['./', './index.html', './manifest.json', './icon.svg', './ex_test.sty'];
 
 self.addEventListener('install', (event) => {
