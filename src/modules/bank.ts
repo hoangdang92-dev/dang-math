@@ -37,8 +37,10 @@ export async function handleFiles(fileList: FileList | File[] | null): Promise<v
     let totalFound = 0;
     const fileNames: string[] = [];
     let firstPreview = '';
+    let lastYield = performance.now();
 
-    for (const ent of entries) {
+    for (let i = 0; i < entries.length; i++) {
+      const ent = entries[i];
       fileNames.push(ent.name);
       if (!firstPreview && ent.text.trim()) firstPreview = ent.text.slice(0, 400);
       const parsed = parseTexQuestions(ent.text, ent.name);
@@ -47,6 +49,11 @@ export async function handleFiles(fileList: FileList | File[] | null): Promise<v
         for (const q of parsed) state.staging.push(q);
       } else {
         for (const q of parsed) state.bank.push(q);
+      }
+      if (performance.now() - lastYield > 28) {
+        showCompactStatus(`📂 Đang phân tích ${i + 1}/${entries.length} file (${totalFound} câu)...`);
+        await new Promise((r) => window.setTimeout(r, 0));
+        lastYield = performance.now();
       }
     }
 

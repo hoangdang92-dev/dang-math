@@ -431,8 +431,11 @@
               <option value="staging">Chỉ trong Hàng chờ</option>
               <option value="bank">Chỉ so với Ngân hàng</option>
             </select>
-            <button onclick="scanStagingDuplicates()" class="bg-indigo-600 hover:bg-indigo-700 text-white font-medium px-3 py-1.5 rounded-lg">
+            <button id="btn-scan-dups" onclick="scanStagingDuplicates()" class="bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-medium px-3 py-1.5 rounded-lg">
               Quét câu trùng
+            </button>
+            <button id="btn-stop-dup-scan" onclick="stopDuplicateScan()" class="hidden bg-rose-600 hover:bg-rose-700 text-white font-semibold px-2.5 py-1.5 rounded-lg">
+              ⏹ Dừng
             </button>
             <label class="flex items-center gap-1 cursor-pointer select-none px-2 py-1 rounded-lg bg-slate-100 text-slate-700">
               <input type="checkbox" id="chk-only-dups" onchange="renderStaging()" class="rounded text-indigo-600" />
