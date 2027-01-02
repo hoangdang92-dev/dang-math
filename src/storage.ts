@@ -70,8 +70,17 @@ export async function idbSet<T>(key: string, value: T): Promise<void> {
       req.onerror = () => reject(req.error);
     });
   } catch (err) {
-    console.warn('[storage] IndexedDB write failed, falling back to localStorage:', err);
-    localStorage.setItem(key, JSON.stringify(value));
+    console.warn('[storage] IndexedDB write failed:', err);
+    try {
+      const json = JSON.stringify(value);
+      if (json && json.length < 3_000_000) {
+        localStorage.setItem(key, json);
+      } else {
+        console.warn(`[storage] Skipped localStorage fallback for "${key}" (${Math.round((json?.length || 0) / 1024)} KB > 3MB).`);
+      }
+    } catch (lsErr) {
+      console.warn('[storage] localStorage fallback skipped:', lsErr);
+    }
   }
 }
 

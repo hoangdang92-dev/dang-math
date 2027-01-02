@@ -104,7 +104,7 @@ export function saveState(immediate = false): void {
     return;
   }
   if (bankSaveTimer) window.clearTimeout(bankSaveTimer);
-  bankSaveTimer = window.setTimeout(() => void persist(), 250);
+  bankSaveTimer = window.setTimeout(() => void persist(), 800);
 }
 
 export function saveProjectState(immediate = false): void {

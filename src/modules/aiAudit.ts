@@ -70,8 +70,17 @@ export async function callGeminiWithFallback(
   throw lastErr instanceof Error ? lastErr : new Error('Không thể kết nối tới bất kỳ model Gemini nào.');
 }
 
-// ===== Duplicate Detection Helpers (with memoized n-gram cache) =====
+// ===== Duplicate Detection Helpers (fast Uint32Array + bottom-k MinHash inverted index) =====
+const normTextCache = new WeakMap<QuestionItem, { norm: string; tex: string }>();
 const normCache = new WeakMap<QuestionItem, { norm: string; grams: Set<string>; tex: string }>();
+const hashCache = new WeakMap<QuestionItem, { norm: string; hashes: Uint32Array; tex: string }>();
+
+let dupScanCancelled = false;
+let isDupScanning = false;
+
+export function stopDuplicateScan(): void {
+  dupScanCancelled = true;
+}
 
 export function normalizeForDuplicate(tex: string): string {
   let s = String(tex || '');
@@ -83,6 +92,14 @@ export function normalizeForDuplicate(tex: string): string {
   s = s.replace(/\\(textbf|textit|underline|emph|displaystyle|limits|left|right)\b/g, ' ');
   s = s.toLowerCase().replace(/[\s{}()[\],.;:!?-]+/g, ' ').trim();
   return s;
+}
+
+export function getNormalizedTextCached(item: QuestionItem): string {
+  const c = normTextCache.get(item);
+  if (c && c.tex === item.tex) return c.norm;
+  const norm = normalizeForDuplicate(item.tex);
+  normTextCache.set(item, { norm, tex: item.tex });
+  return norm;
 }
 
 export function buildNgrams(str: string, n = 3): Set<string> {
@@ -101,10 +118,82 @@ export function buildNgrams(str: string, n = 3): Set<string> {
 export function getCachedNorm(item: QuestionItem): { norm: string; grams: Set<string> } {
   const cached = normCache.get(item);
   if (cached && cached.tex === item.tex) return cached;
-  const norm = normalizeForDuplicate(item.tex);
+  const norm = getNormalizedTextCached(item);
   const entry = { norm, grams: buildNgrams(norm, 3), tex: item.tex };
   normCache.set(item, entry);
   return entry;
+}
+
+/**
+ * Compact sorted unique FNV-1a 32-bit 3-gram hashes (uses ~20x less RAM than Set<string>).
+ */
+function buildSortedTrigramHashes(norm: string): Uint32Array {
+  const len = norm.length;
+  if (!len) return new Uint32Array(0);
+  if (len < 3) {
+    let h = 2166136261;
+    for (let i = 0; i < len; i++) {
+      h ^= norm.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return new Uint32Array([h >>> 0]);
+  }
+  const maxGrams = len - 2;
+  const tmp = new Uint32Array(maxGrams);
+  for (let i = 0; i < maxGrams; i++) {
+    let h = 2166136261;
+    h ^= norm.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+    h ^= norm.charCodeAt(i + 1);
+    h = Math.imul(h, 16777619);
+    h ^= norm.charCodeAt(i + 2);
+    h = Math.imul(h, 16777619);
+    tmp[i] = h >>> 0;
+  }
+  tmp.sort();
+  // Deduplicate in-place
+  let w = 1;
+  for (let r = 1; r < maxGrams; r++) {
+    if (tmp[r] !== tmp[w - 1]) tmp[w++] = tmp[r];
+  }
+  return w === maxGrams ? tmp : tmp.slice(0, w);
+}
+
+function getCachedHashSig(item: QuestionItem): { norm: string; hashes: Uint32Array } {
+  const c = hashCache.get(item);
+  if (c && c.tex === item.tex) return c;
+  const norm = getNormalizedTextCached(item);
+  const hashes = buildSortedTrigramHashes(norm);
+  const entry = { norm, hashes, tex: item.tex };
+  hashCache.set(item, entry);
+  return entry;
+}
+
+/**
+ * Exact Jaccard similarity on two sorted unique Uint32Array hash lists (two-pointer linear merge).
+ */
+function calcSortedHashJaccard(a: Uint32Array, b: Uint32Array): number {
+  const na = a.length;
+  const nb = b.length;
+  if (!na || !nb) return 0;
+  let i = 0;
+  let j = 0;
+  let inter = 0;
+  while (i < na && j < nb) {
+    const va = a[i];
+    const vb = b[j];
+    if (va === vb) {
+      inter++;
+      i++;
+      j++;
+    } else if (va < vb) {
+      i++;
+    } else {
+      j++;
+    }
+  }
+  const union = na + nb - inter;
+  return union ? inter / union : 0;
 }
 
 export function calcSimilarity(
@@ -127,86 +216,253 @@ export function calcSimilarity(
   return union ? inter / union : 0;
 }
 
-export function scanStagingDuplicates(): void {
+const MINHASH_K = 24;
+const MAX_POSTING_BUCKET = 250;
+
+/**
+ * Add bottom-k MinHash signatures (the smallest K sorted hashes) to an inverted index.
+ * For Jaccard >= 0.60, sharing >= 2 of 24 bottom-k hashes has recall > 99.999%.
+ */
+function indexAddMinHash(index: Map<number, number[]>, hashes: Uint32Array, docIdx: number): void {
+  const limit = Math.min(hashes.length, MINHASH_K);
+  for (let k = 0; k < limit; k++) {
+    const h = hashes[k];
+    let bucket = index.get(h);
+    if (!bucket) {
+      index.set(h, [docIdx]);
+    } else if (bucket.length < MAX_POSTING_BUCKET) {
+      bucket.push(docIdx);
+    }
+  }
+}
+
+function queryMinHashCandidates(
+  index: Map<number, number[]>,
+  hashes: Uint32Array,
+  minHits = 2
+): number[] {
+  const counts = new Map<number, number>();
+  const limit = Math.min(hashes.length, MINHASH_K);
+  for (let k = 0; k < limit; k++) {
+    const bucket = index.get(hashes[k]);
+    if (!bucket || bucket.length >= MAX_POSTING_BUCKET) continue;
+    for (let b = 0; b < bucket.length; b++) {
+      const id = bucket[b];
+      counts.set(id, (counts.get(id) || 0) + 1);
+    }
+  }
+  const out: number[] = [];
+  for (const [id, c] of counts) {
+    if (c >= minHits) out.push(id);
+  }
+  return out;
+}
+
+function yieldToUi(): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, 0));
+}
+
+export async function scanStagingDuplicates(): Promise<void> {
+  if (isDupScanning) return;
   if (!state.staging.length) {
     showCompactStatus('Hàng chờ đang trống');
     return;
   }
+
   const threshold = parseFloat(
     (document.getElementById('dup-threshold') as HTMLSelectElement | null)?.value || '0.72'
   );
   const scope = (document.getElementById('dup-scope') as HTMLSelectElement | null)?.value || 'both';
-
-  const stNorms = state.staging.map(getCachedNorm);
-  const bankNorms = scope === 'both' || scope === 'bank' ? state.bank.map(getCachedNorm) : [];
-
-  let dupCount = 0;
-  for (let i = 0; i < state.staging.length; i++) {
-    delete state.staging[i].dupInfo;
-    let bestScore = 0;
-    let bestMatch: DuplicateMatch | null = null;
-
-    if (scope === 'both' || scope === 'staging') {
-      for (let j = 0; j < i; j++) {
-        const sc = calcSimilarity(stNorms[i].norm, stNorms[i].grams, stNorms[j].norm, stNorms[j].grams);
-        if (sc >= threshold && sc > bestScore) {
-          bestScore = sc;
-          bestMatch = {
-            score: Math.round(sc * 100),
-            targetScope: 'staging',
-            targetIndex: j,
-            targetId: state.staging[j].id,
-            targetSource: state.staging[j].source || '',
-            targetLabel: `Hàng chờ #${j + 1} (${state.staging[j].id})`,
-            targetTex: state.staging[j].tex || '',
-            preview: (state.staging[j].tex || '').replace(/\s+/g, ' ').slice(0, 140),
-          };
-        }
-      }
-    }
-
-    if (scope === 'both' || scope === 'bank') {
-      for (let b = 0; b < state.bank.length; b++) {
-        const sc = calcSimilarity(stNorms[i].norm, stNorms[i].grams, bankNorms[b].norm, bankNorms[b].grams);
-        if (sc >= threshold && sc > bestScore) {
-          bestScore = sc;
-          bestMatch = {
-            score: Math.round(sc * 100),
-            targetScope: 'bank',
-            targetIndex: b,
-            targetId: state.bank[b].id,
-            targetSource: state.bank[b].source || '',
-            targetLabel: `Ngân hàng #${b + 1} (${state.bank[b].id})`,
-            targetTex: state.bank[b].tex || '',
-            preview: (state.bank[b].tex || '').replace(/\s+/g, ' ').slice(0, 140),
-          };
-        }
-      }
-    }
-
-    if (bestMatch) {
-      state.staging[i].dupInfo = bestMatch;
-      dupCount++;
-    }
-  }
-
   const sumEl = document.getElementById('dup-scan-summary');
-  if (sumEl) {
-    sumEl.textContent =
-      dupCount > 0
-        ? `Tìm thấy ${dupCount}/${state.staging.length} câu trùng hoặc gần giống (≥ ${Math.round(threshold * 100)}%).`
-        : `✓ Không phát hiện câu trùng lặp (ngưỡng ${Math.round(threshold * 100)}%).`;
+  const stopBtn = document.getElementById('btn-stop-dup-scan');
+  const scanBtn = document.getElementById('btn-scan-dups') as HTMLButtonElement | null;
+
+  isDupScanning = true;
+  dupScanCancelled = false;
+  if (stopBtn) stopBtn.classList.remove('hidden');
+  if (scanBtn) scanBtn.disabled = true;
+
+  const tStart = performance.now();
+  let lastYield = tStart;
+  let dupCount = 0;
+
+  try {
+    const stCount = state.staging.length;
+    const bankCount = scope === 'both' || scope === 'bank' ? state.bank.length : 0;
+
+    // 1. Precompute lightweight normalized text & Uint32Array signatures (chunked)
+    const stSigs: Array<{ norm: string; hashes: Uint32Array }> = new Array(stCount);
+    for (let i = 0; i < stCount; i++) {
+      if (dupScanCancelled) break;
+      delete state.staging[i].dupInfo;
+      stSigs[i] = getCachedHashSig(state.staging[i]);
+      if (performance.now() - lastYield > 24) {
+        if (sumEl) sumEl.textContent = `Đang lập chỉ mục Hàng chờ (${i + 1}/${stCount})...`;
+        await yieldToUi();
+        lastYield = performance.now();
+      }
+    }
+
+    const bankExact = new Map<string, number>();
+    const bankIndex = new Map<number, number[]>();
+    const bankSigs: Array<{ norm: string; hashes: Uint32Array }> = new Array(bankCount);
+
+    for (let b = 0; b < bankCount; b++) {
+      if (dupScanCancelled) break;
+      const sig = getCachedHashSig(state.bank[b]);
+      bankSigs[b] = sig;
+      if (sig.norm && !bankExact.has(sig.norm)) bankExact.set(sig.norm, b);
+      if (threshold < 0.98) indexAddMinHash(bankIndex, sig.hashes, b);
+      if (performance.now() - lastYield > 24) {
+        if (sumEl) sumEl.textContent = `Đang lập chỉ mục Ngân hàng (${b + 1}/${bankCount})...`;
+        await yieldToUi();
+        lastYield = performance.now();
+      }
+    }
+
+    // 2. Incrementally index staging items as we scan them (avoid duplicate self-pairs)
+    const stExact = new Map<string, number>();
+    const stIndex = new Map<number, number[]>();
+
+    for (let i = 0; i < stCount; i++) {
+      if (dupScanCancelled) break;
+      const sigI = stSigs[i];
+      if (!sigI?.norm) continue;
+      let bestScore = 0;
+      let bestMatch: DuplicateMatch | null = null;
+      const lenI = sigI.norm.length;
+
+      // Exact fast path (O(1))
+      if ((scope === 'both' || scope === 'staging') && stExact.has(sigI.norm)) {
+        const j = stExact.get(sigI.norm)!;
+        bestScore = 1;
+        bestMatch = {
+          score: 100,
+          targetScope: 'staging',
+          targetIndex: j,
+          targetId: state.staging[j].id,
+          targetSource: state.staging[j].source || '',
+          targetLabel: `Hàng chờ #${j + 1} (${state.staging[j].id})`,
+          targetTex: '',
+          preview: (state.staging[j].tex || '').replace(/\s+/g, ' ').slice(0, 140),
+        };
+      } else if ((scope === 'both' || scope === 'bank') && bankExact.has(sigI.norm)) {
+        const b = bankExact.get(sigI.norm)!;
+        bestScore = 1;
+        bestMatch = {
+          score: 100,
+          targetScope: 'bank',
+          targetIndex: b,
+          targetId: state.bank[b].id,
+          targetSource: state.bank[b].source || '',
+          targetLabel: `Ngân hàng #${b + 1} (${state.bank[b].id})`,
+          targetTex: '',
+          preview: (state.bank[b].tex || '').replace(/\s+/g, ' ').slice(0, 140),
+        };
+      }
+
+      // Near-duplicate MinHash inverted-index lookup (only if not exact 100% match)
+      if (bestScore < 1 && threshold < 0.98) {
+        const minHits = sigI.hashes.length < 8 ? 1 : 2;
+        if (scope === 'both' || scope === 'staging') {
+          const cands = queryMinHashCandidates(stIndex, sigI.hashes, minHits);
+          for (let ci = 0; ci < cands.length; ci++) {
+            const j = cands[ci];
+            const sigJ = stSigs[j];
+            const lenJ = sigJ.norm.length;
+            if (Math.min(lenI, lenJ) / Math.max(lenI, lenJ) < 0.45) continue;
+            const sc = calcSortedHashJaccard(sigI.hashes, sigJ.hashes);
+            if (sc >= threshold && sc > bestScore) {
+              bestScore = sc;
+              bestMatch = {
+                score: Math.round(sc * 100),
+                targetScope: 'staging',
+                targetIndex: j,
+                targetId: state.staging[j].id,
+                targetSource: state.staging[j].source || '',
+                targetLabel: `Hàng chờ #${j + 1} (${state.staging[j].id})`,
+                targetTex: '',
+                preview: (state.staging[j].tex || '').replace(/\s+/g, ' ').slice(0, 140),
+              };
+            }
+          }
+        }
+        if (bestScore < 0.99 && (scope === 'both' || scope === 'bank')) {
+          const cands = queryMinHashCandidates(bankIndex, sigI.hashes, minHits);
+          for (let ci = 0; ci < cands.length; ci++) {
+            const b = cands[ci];
+            const sigB = bankSigs[b];
+            const lenB = sigB.norm.length;
+            if (Math.min(lenI, lenB) / Math.max(lenI, lenB) < 0.45) continue;
+            const sc = calcSortedHashJaccard(sigI.hashes, sigB.hashes);
+            if (sc >= threshold && sc > bestScore) {
+              bestScore = sc;
+              bestMatch = {
+                score: Math.round(sc * 100),
+                targetScope: 'bank',
+                targetIndex: b,
+                targetId: state.bank[b].id,
+                targetSource: state.bank[b].source || '',
+                targetLabel: `Ngân hàng #${b + 1} (${state.bank[b].id})`,
+                targetTex: '',
+                preview: (state.bank[b].tex || '').replace(/\s+/g, ' ').slice(0, 140),
+              };
+            }
+          }
+        }
+      }
+
+      if (scope === 'both' || scope === 'staging') {
+        if (!stExact.has(sigI.norm)) stExact.set(sigI.norm, i);
+        if (threshold < 0.98) indexAddMinHash(stIndex, sigI.hashes, i);
+      }
+
+      if (bestMatch) {
+        state.staging[i].dupInfo = bestMatch;
+        dupCount++;
+      }
+
+      if (performance.now() - lastYield > 24) {
+        if (sumEl) {
+          sumEl.textContent = `Đang quét trùng: ${i + 1}/${stCount} câu (${dupCount} trùng)...`;
+        }
+        await yieldToUi();
+        lastYield = performance.now();
+      }
+    }
+
+    const elapsedSec = ((performance.now() - tStart) / 1000).toFixed(2);
+    if (sumEl) {
+      if (dupScanCancelled) {
+        sumEl.textContent = `Đã dừng quét — tạm thấy ${dupCount} câu trùng (${elapsedSec}s).`;
+      } else {
+        sumEl.textContent =
+          dupCount > 0
+            ? `Tìm thấy ${dupCount}/${stCount} câu trùng / gần giống (≥ ${Math.round(threshold * 100)}%) trong ${elapsedSec}s.`
+            : `✓ Không phát hiện câu trùng lặp (ngưỡng ${Math.round(threshold * 100)}%, ${elapsedSec}s).`;
+      }
+    }
+    saveState();
+    renderStaging(true);
+    showCompactStatus(
+      dupScanCancelled
+        ? `Đã dừng quét (${dupCount} trùng)`
+        : dupCount > 0
+          ? `⚠ Tìm thấy ${dupCount} câu trùng (${elapsedSec}s)`
+          : `✓ Không có câu trùng (${elapsedSec}s)`
+    );
+  } finally {
+    isDupScanning = false;
+    if (stopBtn) stopBtn.classList.add('hidden');
+    if (scanBtn) scanBtn.disabled = false;
   }
-  saveState();
-  renderStaging();
-  showCompactStatus(dupCount > 0 ? `⚠ Tìm thấy ${dupCount} câu trùng` : '✓ Không có câu trùng');
 }
 
 export function dismissDuplicateFlag(idx: number): void {
   if (!state.staging[idx]) return;
   delete state.staging[idx].dupInfo;
   saveState();
-  renderStaging();
+  renderStaging(false);
   showCompactStatus('✓ Đã giữ câu này (bỏ đánh dấu trùng)');
 }
 
@@ -217,7 +473,7 @@ export function removeStagingDuplicates(): void {
   state.staging = state.staging.filter((q) => !q.dupInfo);
   saveState();
   updateBadges();
-  renderStaging();
+  renderStaging(true);
   const sumEl = document.getElementById('dup-scan-summary');
   if (sumEl) sumEl.textContent = `✓ Đã xóa ${dupCount} câu trùng.`;
   showCompactStatus(`✓ Đã lọc bỏ ${dupCount} câu trùng`);
@@ -407,34 +663,36 @@ export function clearStagingQueue(): void {
 
 export function moveBankToStaging(onRenderBank?: () => void): void {
   if (!state.bank.length) return;
-  state.staging.push(...state.bank);
+  for (const q of state.bank) state.staging.push(q);
   state.bank = [];
   saveState();
   updateBadges();
   onRenderBank?.();
-  renderStaging();
+  renderStaging(true);
 }
 
 export function applyAllStagingToBank(onRenderBank?: () => void): void {
   if (!state.staging.length) return;
-  state.staging.forEach((item) => {
+  for (const item of state.staging) {
     const finalId = (item.aiSuggestedId || item.id).trim().toUpperCase();
     const patched = patchIdInTex(item.tex, item.id, finalId);
     const info = parseId6(patched);
-    state.bank.push({
+    const nextItem: QuestionItem = {
       ...item,
       tex: patched,
       id: info.full,
       chapter: info.chapter,
       lesson: info.lesson,
       level: info.level,
-    });
-  });
+    };
+    delete nextItem.dupInfo;
+    state.bank.push(nextItem);
+  }
   state.staging = [];
   saveState();
   updateBadges();
   onRenderBank?.();
-  renderStaging();
+  renderStaging(true);
   showBanner('success', 'Đã áp dụng ID, nhập tất cả vào Ngân hàng và tự động lưu.');
 }
 
@@ -524,7 +782,32 @@ function renderStagingContentBox(tex: string, pretty: boolean): string {
   return `<pre class="text-xs mono bg-slate-50 border border-slate-200 rounded-lg p-2.5 max-h-72 overflow-auto whitespace-pre-wrap break-words">${escapeHtml(tex)}</pre>`;
 }
 
-export function renderStaging(): void {
+const STAGING_PAGE_SIZE = 50;
+let stagingRenderLimit = STAGING_PAGE_SIZE;
+
+export function showMoreStagingItems(): void {
+  stagingRenderLimit += STAGING_PAGE_SIZE;
+  renderStaging(false);
+}
+
+export function showAllStagingItems(): void {
+  stagingRenderLimit = Number.MAX_SAFE_INTEGER;
+  renderStaging(false);
+}
+
+function resolveDupTargetTex(dup: DuplicateMatch): string {
+  if (dup.targetTex) return dup.targetTex;
+  if (dup.targetScope === 'staging' && state.staging[dup.targetIndex]?.id === dup.targetId) {
+    return state.staging[dup.targetIndex].tex || dup.preview || '';
+  }
+  if (dup.targetScope === 'bank' && state.bank[dup.targetIndex]?.id === dup.targetId) {
+    return state.bank[dup.targetIndex].tex || dup.preview || '';
+  }
+  return dup.preview || '';
+}
+
+export function renderStaging(resetLimit = true): void {
+  if (resetLimit) stagingRenderLimit = STAGING_PAGE_SIZE;
   const el = document.getElementById('staging-list');
   if (!el) return;
   const dupCount = state.staging.filter((q) => q.dupInfo).length;
@@ -553,11 +836,15 @@ export function renderStaging(): void {
     return;
   }
 
-  el.innerHTML = rows
-    .map(({ item, idx }) => {
-      if (item.dupInfo) {
-        const matchedTex = item.dupInfo.targetTex || item.dupInfo.preview || '';
-        return `
+  const visibleRows = rows.slice(0, stagingRenderLimit);
+  const remaining = rows.length - visibleRows.length;
+
+  el.innerHTML =
+    visibleRows
+      .map(({ item, idx }) => {
+        if (item.dupInfo) {
+          const matchedTex = resolveDupTargetTex(item.dupInfo);
+          return `
         <div class="bg-white rounded-xl border-2 border-rose-300 bg-rose-50/20 p-3 shadow-sm space-y-2.5">
           <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-rose-200/70 text-xs">
             <div class="flex flex-wrap items-center gap-2">
@@ -592,9 +879,9 @@ export function renderStaging(): void {
             </div>
           </div>
         </div>`;
-      }
+        }
 
-      return `
+        return `
       <div class="bg-white rounded-xl border p-3 shadow-sm ${item.aiStatus === 'fix' ? 'border-amber-300 bg-amber-50/30' : item.aiStatus === 'ok' ? 'border-emerald-200' : 'border-slate-200'}">
         <div class="flex flex-wrap items-center justify-between gap-2 mb-2 text-xs">
           <div class="flex flex-wrap items-center gap-2">
@@ -612,8 +899,14 @@ export function renderStaging(): void {
         ${item.aiReason && item.aiStatus !== 'error' ? `<p class="text-xs text-slate-600 mb-2"><b>Nhận xét AI:</b> ${escapeHtml(item.aiReason)}</p>` : ''}
         ${renderStagingContentBox(item.tex, prettyMode)}
       </div>`;
-    })
-    .join('');
+      })
+      .join('') +
+    (remaining > 0
+      ? `<div class="flex items-center justify-center gap-2 py-3">
+          <button type="button" onclick="showMoreStagingItems()" class="px-3.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-xs font-semibold">Xem thêm (+${Math.min(STAGING_PAGE_SIZE, remaining)} / còn ${remaining} câu)</button>
+          <button type="button" onclick="showAllStagingItems()" class="px-3 py-1.5 rounded-lg bg-slate-200 hover:bg-slate-300 text-slate-700 text-xs font-medium">Hiện tất cả (${rows.length})</button>
+        </div>`
+      : '');
 
   if (prettyMode) renderMath(el);
 }

@@ -41,6 +41,9 @@ import {
   saveApiKey,
   saveModel,
   scanStagingDuplicates,
+  showAllStagingItems,
+  showMoreStagingItems,
+  stopDuplicateScan,
   updateStagingSuggestedId,
 } from './modules/aiAudit';
 import {
@@ -356,6 +359,9 @@ Object.assign(window, {
   applyAllStagingToBank: () => applyAllStagingToBank(renderBank),
   runAiAudit,
   scanStagingDuplicates,
+  stopDuplicateScan,
+  showMoreStagingItems,
+  showAllStagingItems,
   dismissDuplicateFlag,
   removeStagingDuplicates,
   removeStagingItem,

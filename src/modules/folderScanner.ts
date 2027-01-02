@@ -2,7 +2,7 @@ import type { ProjectFile, QuestionItem } from '../types';
 import { idbGet, idbSet, STORAGE_KEYS } from '../storage';
 import { saveProjectState, saveState, state } from '../state';
 import { escapeAttr, escapeHtml, escapeJsAttr } from '../utils';
-import { normalizeForDuplicate, renderStaging } from './aiAudit';
+import { getNormalizedTextCached, renderStaging } from './aiAudit';
 import { parseTexQuestions } from './id6';
 import { showBanner, showCompactStatus, switchTab, updateBadges } from './ui';
 
@@ -76,11 +76,11 @@ function formatBytes(bytes: number): string {
 function buildExistingNormSet(): Set<string> {
   const set = new Set<string>();
   for (const q of state.bank) {
-    const n = normalizeForDuplicate(q.tex);
+    const n = getNormalizedTextCached(q);
     if (n) set.add(n);
   }
   for (const q of state.staging) {
-    const n = normalizeForDuplicate(q.tex);
+    const n = getNormalizedTextCached(q);
     if (n) set.add(n);
   }
   return set;
@@ -91,7 +91,7 @@ function recountNewQuestions(): void {
   for (const f of scannedFiles) {
     let n = 0;
     for (const q of f.questions) {
-      const norm = normalizeForDuplicate(q.tex);
+      const norm = getNormalizedTextCached(q);
       if (!norm || !existing.has(norm)) n++;
     }
     f.newCount = n;
@@ -220,7 +220,7 @@ async function processRawFileList(
         const questions = parseTexQuestions(text, item.relPath);
         let newCount = 0;
         for (const q of questions) {
-          const norm = normalizeForDuplicate(q.tex);
+          const norm = getNormalizedTextCached(q);
           if (!norm || !existingNorm.has(norm)) newCount++;
         }
         totalQ += questions.length;
@@ -462,7 +462,7 @@ export function selectAllScannedFiles(mode: 'all' | 'none' | 'new'): void {
   renderFolderScanList();
 }
 
-export function importSelectedScannedFiles(): void {
+export async function importSelectedScannedFiles(): Promise<void> {
   const chosen = scannedFiles.filter((f) => f.selected && f.questions.length > 0);
   if (!chosen.length) {
     showCompactStatus('Hãy tích chọn ít nhất 1 file có câu hỏi', true);
@@ -474,11 +474,13 @@ export function importSelectedScannedFiles(): void {
 
   let added = 0;
   let skippedDup = 0;
+  let lastYield = performance.now();
 
-  for (const f of chosen) {
+  for (let i = 0; i < chosen.length; i++) {
+    const f = chosen[i];
     for (const q of f.questions) {
       if (existing) {
-        const norm = normalizeForDuplicate(q.tex);
+        const norm = getNormalizedTextCached(q);
         if (norm && existing.has(norm)) {
           skippedDup++;
           continue;
@@ -488,6 +490,11 @@ export function importSelectedScannedFiles(): void {
       if (routeAi) state.staging.push(q);
       else state.bank.push(q);
       added++;
+    }
+    if (performance.now() - lastYield > 28) {
+      showCompactStatus(`📥 Đang nạp ${i + 1}/${chosen.length} file (+${added} câu)...`);
+      await new Promise((r) => window.setTimeout(r, 0));
+      lastYield = performance.now();
     }
   }
 
